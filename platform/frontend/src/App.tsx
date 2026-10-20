@@ -7,8 +7,10 @@ import {
   completeUpload,
   createUpload,
   Dataset,
+  DatasetProbe,
   Job,
   Model,
+  probeUpload,
   request,
   signIn,
   uploadFile,
@@ -469,12 +471,42 @@ function Datasets({ user }: { user: User }) {
   const [path, setPath] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const [probe, setProbe] = useState<DatasetProbe | null>(null);
+  const [uploadId, setUploadId] = useState("");
+  const [selectedFiles, setSelectedFiles] = useState<string[]>([]);
+  const [mapping, setMapping] = useState<Record<string, any>>({
+    channel_columns: [],
+    label_column: "",
+    sample_rate_hz: 25600,
+    window_length: 2048,
+    hop_length: 1024,
+    default_label: "",
+  });
+  const [advancedMapping, setAdvancedMapping] = useState("");
   const [message, setMessage] = useState("");
   const detail = useQuery({
     queryKey: ["dataset", selected],
     queryFn: () => request<Dataset>(`/api/v1/datasets/${selected}`),
     enabled: Boolean(selected),
   });
+  const activeProbeFile = probe?.files.find((item) => item.file === selectedFiles[0]) ?? probe?.files[0];
+  const availableColumns = activeProbeFile?.numeric_columns ?? [];
+  const allFiles = probe?.files ?? [];
+  function updateMapping(key: string, value: any) {
+    setMapping((current) => ({ ...current, [key]: value }));
+  }
+  async function uploadAndProbe() {
+    if (!file) throw new Error("请选择 ZIP、CSV、TXT、MATLAB .m 或 NPY 文件");
+    const session = await createUpload(file.name);
+    await uploadFile(session.upload_url, file);
+    const result = await probeUpload(session.upload_id);
+    setUploadId(session.upload_id);
+    setProbe(result);
+    const first = result.files[0];
+    setSelectedFiles(first ? [first.file] : []);
+    updateMapping("channel_columns", first?.numeric_columns?.slice(0, 8) ?? []);
+    return { uploadId: session.upload_id, probe: result };
+  }
   async function submit(e: FormEvent) {
     e.preventDefault();
     setMessage("");
@@ -492,13 +524,23 @@ function Datasets({ user }: { user: User }) {
           }),
         });
       } else {
-        if (!file) throw new Error("请选择 ZIP 数据集文件");
-        const session = await createUpload(file.name);
-        await uploadFile(session.upload_url, file);
-        await completeUpload(session.upload_id, {
+        const prepared = probe ? { uploadId, probe } : await uploadAndProbe();
+        const currentUploadId = prepared.uploadId;
+        const currentProbe = prepared.probe;
+        const currentFiles = selectedFiles.length ? selectedFiles : currentProbe.files.map((item) => item.file);
+        let configuredMapping = { ...mapping, files: currentFiles };
+        if (advancedMapping.trim()) {
+          try {
+            configuredMapping = { ...configuredMapping, ...JSON.parse(advancedMapping) };
+          } catch {
+            throw new Error("高级映射 JSON 格式不正确");
+          }
+        }
+        await completeUpload(currentUploadId, {
           dataset_id: id,
           version,
           name,
+          mapping: configuredMapping,
         });
       }
       setMessage("数据集版本已登记");
@@ -507,6 +549,11 @@ function Datasets({ user }: { user: User }) {
       setDatasetId("");
       setPath("");
       setFile(null);
+      setProbe(null);
+      setUploadId("");
+      setSelectedFiles([]);
+      setMapping({ channel_columns: [], label_column: "", sample_rate_hz: 25600, window_length: 2048, hop_length: 1024, default_label: "" });
+      setAdvancedMapping("");
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "导入失败");
     }
@@ -516,7 +563,7 @@ function Datasets({ user }: { user: User }) {
       <div className="heading">
         <div>
           <h2>数据集目录</h2>
-          <p>版本不可变，ZIP 上传需包含 segments.csv 和 signals/。</p>
+          <p>上传后先探测字段，再配置通道、标签、采样率和窗口；CSV、TXT、MATLAB .m、NPY/NPZ 及 ZIP 均可接入。</p>
         </div>
       </div>
       <div className="grid">
@@ -592,8 +639,8 @@ function Datasets({ user }: { user: User }) {
                     ref={fileInput}
                     className="file-input"
                     type="file"
-                    accept=".zip"
-                    onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+                    accept=".zip,.csv,.txt,.m,.npy,.npz,.mat"
+                    onChange={(e) => { setFile(e.target.files?.[0] ?? null); setProbe(null); setUploadId(""); }}
                   />
                   <mdui-button
                     variant="outlined"
@@ -601,11 +648,11 @@ function Datasets({ user }: { user: User }) {
                     onClick={() => fileInput.current?.click()}
                   >
                     {createElement("mdui-icon-folder-open", { slot: "icon" })}
-                    {file?.name ?? "选择 ZIP 文件"}
+                    {file?.name ?? "选择数据文件或 ZIP"}
                   </mdui-button>
                   <small>
                     {createElement("mdui-icon-archive", { slot: "icon" })}
-                    包含 segments.csv、signals/*.npy
+                    可上传单文件，也可上传包含多个 CSV/TXT/MATLAB 文件的 ZIP
                   </small>
                 </div>
               ) : (
@@ -617,6 +664,36 @@ function Datasets({ user }: { user: User }) {
                   placeholder="/data/imports/example"
                   required
                 />
+              )}
+              {mode === "upload" && file && !probe && (
+                <mdui-button type="button" variant="outlined" onClick={() => void (async () => { try { setMessage("正在探测文件…"); await uploadAndProbe(); setMessage("探测完成，请确认字段映射"); } catch (err) { setMessage(err instanceof Error ? err.message : "探测失败"); } })()}>
+                  {createElement("mdui-icon-search", { slot: "icon" })}
+                  上传并探测字段
+                </mdui-button>
+              )}
+              {mode === "upload" && probe && (
+                <div className="dataset-mapper">
+                  <div className="mapper-toolbar">
+                    <b>字段映射</b>
+                    <small>{probe.file_count} 个文件 · 支持 {probe.supported_suffixes.join("、")}</small>
+                  </div>
+                  <label>参与导入的文件
+                    <div className="check-grid">
+                      {allFiles.map((item) => <label className="check-item" key={item.file}><input type="checkbox" checked={selectedFiles.includes(item.file)} onChange={(event) => setSelectedFiles((current) => event.target.checked ? [...current, item.file] : current.filter((value) => value !== item.file))} />{item.file}{item.error ? `（${item.error}）` : ""}</label>)}
+                    </div>
+                  </label>
+                  <label>预览文件<select value={activeProbeFile?.file ?? ""} onChange={(event) => setSelectedFiles((current) => [event.target.value, ...current.filter((value) => value !== event.target.value)])}>{allFiles.map((item) => <option value={item.file} key={item.file}>{item.file}</option>)}</select></label>
+                  <label>信号列（可多选）
+                    <select multiple value={mapping.channel_columns ?? []} onChange={(event) => updateMapping("channel_columns", Array.from(event.target.selectedOptions, (option) => option.value))}>{availableColumns.map((column) => <option value={column} key={column}>{column}</option>)}</select>
+                  </label>
+                  <label>标签列<select value={mapping.label_column ?? ""} onChange={(event) => updateMapping("label_column", event.target.value)}><option value="">无，使用文件名/默认标签</option>{(activeProbeFile?.columns ?? []).map((column) => <option value={column} key={column}>{column}</option>)}</select></label>
+                  <div className="param-row"><label>文本分隔符<select value={mapping.delimiter ?? "auto"} onChange={(event) => updateMapping("delimiter", event.target.value === "auto" ? undefined : event.target.value)}><option value="auto">自动探测</option><option value=",">逗号</option><option value=";">分号</option><option value="\t">Tab</option><option value="whitespace">空白</option></select></label><label className="check-item"><input type="checkbox" checked={mapping.has_header !== false} onChange={(event) => updateMapping("has_header", event.target.checked)} />首行是列名</label></div>
+                  <label>矩阵方向<select value={mapping.orientation ?? "samples_by_channels"} onChange={(event) => updateMapping("orientation", event.target.value)}><option value="samples_by_channels">每行一个采样点</option><option value="channels_by_samples">每行一个通道</option></select></label>
+                  <div className="param-row"><mdui-text-field label="采样率 Hz" type="number" variant="outlined" value={String(mapping.sample_rate_hz)} onInput={(event) => updateMapping("sample_rate_hz", Number((event.target as HTMLInputElement).value))} /><mdui-text-field label="窗口点数" type="number" variant="outlined" value={String(mapping.window_length)} onInput={(event) => updateMapping("window_length", Number((event.target as HTMLInputElement).value))} /><mdui-text-field label="步长点数" type="number" variant="outlined" value={String(mapping.hop_length)} onInput={(event) => updateMapping("hop_length", Number((event.target as HTMLInputElement).value))} /></div>
+                  <mdui-text-field label="没有标签时的默认类别" variant="outlined" value={mapping.default_label ?? ""} onInput={(event) => updateMapping("default_label", (event.target as HTMLInputElement).value)} placeholder="留空则使用文件名" />
+                  <label>高级映射 JSON（可选）<textarea rows={7} value={advancedMapping} onChange={(event) => setAdvancedMapping(event.target.value)} placeholder={'例如：{\n  "file_labels": {"run_01.csv": "normal"},\n  "group_id": "machine_01"\n}'} /></label>
+                  {activeProbeFile?.preview && <div className="table-scroll"><table><thead><tr>{(activeProbeFile.columns ?? []).map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{activeProbeFile.preview.map((row, index) => <tr key={index}>{row.map((cell, cellIndex) => <td key={cellIndex}>{cell}</td>)}</tr>)}</tbody></table></div>}
+                </div>
               )}
               <mdui-button variant="filled" type="submit">
                 {createElement(

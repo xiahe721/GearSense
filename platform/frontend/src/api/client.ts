@@ -103,12 +103,32 @@ export async function uploadFile(uploadUrl: string, file: File) {
   body.append("file", file);
   return request(uploadUrl, { method: "PUT", body });
 }
+export type DatasetProbe = {
+  upload_id: string;
+  root: string;
+  file_count: number;
+  supported_suffixes: string[];
+  files: Array<{
+    file: string;
+    kind: string;
+    size_bytes: number;
+    rows?: number;
+    columns?: string[];
+    numeric_columns?: string[];
+    preview?: string[][];
+    shape?: number[];
+    error?: string;
+  }>;
+};
+export async function probeUpload(uploadId: string) {
+  return request<DatasetProbe>(`/api/v1/datasets/upload-sessions/${uploadId}/probe`, { method: "POST" });
+}
 export async function completeUpload(
   uploadId: string,
-  payload: { dataset_id: string; version: string; name: string },
+  payload: { dataset_id: string; version: string; name: string; mapping?: Record<string, unknown> },
 ) {
   const safePayload = uploadMetadataSchema.parse(payload);
-  const query = new URLSearchParams(safePayload).toString();
+  const query = new URLSearchParams({ ...safePayload, ...(payload.mapping ? { mapping: JSON.stringify(payload.mapping) } : {}) }).toString();
   return request<Dataset>(
     `/api/v1/datasets/upload-sessions/${uploadId}/complete?${query}`,
     { method: "POST" },

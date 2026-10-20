@@ -341,6 +341,65 @@ mdui-checkbox[classname~="check-item"]::part(label) {
   grid-template-columns: 1fr 1fr;
   gap: 12px;
 }
+.dataset-mapper {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid rgb(var(--mdui-color-outline-variant));
+  border-radius: var(--mdui-shape-corner-small);
+  background: rgb(var(--mdui-color-surface-container-low));
+}
+.mapper-toolbar {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: baseline;
+}
+.dataset-mapper select {
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 10px;
+  border: 1px solid rgb(var(--mdui-color-outline));
+  border-radius: var(--mdui-shape-corner-extra-small);
+  background: rgb(var(--mdui-color-surface));
+  color: rgb(var(--mdui-color-on-surface));
+}
+.dataset-mapper select[multiple] {
+  min-height: 112px;
+}
+.dataset-mapper textarea {
+  width: 100%;
+  min-height: 140px;
+  box-sizing: border-box;
+  padding: 10px;
+  resize: vertical;
+  border: 1px solid rgb(var(--mdui-color-outline));
+  border-radius: var(--mdui-shape-corner-extra-small);
+  background: rgb(var(--mdui-color-surface));
+  color: rgb(var(--mdui-color-on-surface));
+  font: 0.8rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.table-scroll {
+  max-width: 100%;
+  overflow: auto;
+  border: 1px solid rgb(var(--mdui-color-outline-variant));
+}
+.table-scroll table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+.table-scroll th,
+.table-scroll td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid rgb(var(--mdui-color-outline-variant));
+}
+.table-scroll th {
+  background: rgb(var(--mdui-color-surface-container));
+  font-weight: 600;
+}
 .segmented {
   display: flex;
   gap: 8px;
