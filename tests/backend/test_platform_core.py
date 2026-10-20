@@ -1,0 +1,90 @@
+import csv
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.api.v1.jobs import recover_stale_jobs
+from app.db.models import Job, User
+from app.db.session import Base
+from app.ml.training import dataset_for_config, preprocess_segment, split_rows
+from app.security import hash_password, verify_password
+from app.storage.filesystem import manifest
+
+
+class PlatformCoreTests(unittest.TestCase):
+    def make_dataset(self) -> Path:
+        root = Path(tempfile.mkdtemp())
+        (root / "signals").mkdir()
+        np.save(root / "signals" / "sample.npy", np.zeros((4096, 8), dtype=np.float32))
+        with (root / "segments.csv").open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=["file", "subset", "cls", "cls_cn", "cond", "start", "length"])
+            writer.writeheader()
+            writer.writerow({"file": "sample", "subset": "custom", "cls": "ok", "cls_cn": "正常", "cond": "custom", "start": 0, "length": 2048})
+        return root
+
+    def test_manifest_contains_custom_dataset_overview(self):
+        root = self.make_dataset()
+        data = manifest(root, "custom", "v1", "Custom")
+        self.assertEqual(data["validation"]["status"], "scanned")
+        self.assertEqual(data["overview"]["segment_count"], 1)
+        self.assertEqual(data["overview"]["classes"][0]["name"], "正常")
+        self.assertIn("train", data["overview"]["classes"][0])
+        self.assertIn("test", data["overview"]["classes"][0])
+
+    def test_training_resolves_custom_source_uri(self):
+        root = self.make_dataset()
+        definition, rows, signal_root = dataset_for_config({"dataset_id": "custom", "dataset_name": "Custom", "dataset_path": root.as_uri()})
+        self.assertEqual(definition["name"], "Custom")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(signal_root, root)
+
+    def test_password_hash_round_trip(self):
+        encoded = hash_password("correct horse battery staple")
+        self.assertTrue(verify_password("correct horse battery staple", encoded))
+        self.assertFalse(verify_password("wrong", encoded))
+
+    def test_random_grouped_split_is_deterministic_and_file_disjoint(self):
+        rows = [
+            {"file": f"file-{group}", "start": str(index), "length": "8", "cls": "ok"}
+            for group in range(4)
+            for index in range(2)
+        ]
+        first = split_rows(rows, "random_grouped", seed=7)
+        second = split_rows(rows, "random_grouped", seed=7)
+        self.assertEqual(first, second)
+        train_files = {row["file"] for row in first if row["split"] == "train"}
+        test_files = {row["file"] for row in first if row["split"] == "test"}
+        self.assertTrue(train_files)
+        self.assertTrue(test_files)
+        self.assertTrue(train_files.isdisjoint(test_files))
+
+    def test_preprocessing_applies_channelwise_zscore(self):
+        values = np.arange(32, dtype=np.float32).reshape(8, 4)
+        normalized = preprocess_segment(values, "zscore")
+        self.assertTrue(np.allclose(normalized.mean(axis=0), 0.0, atol=1e-6))
+        self.assertTrue(np.allclose(normalized.std(axis=0), 1.0, atol=1e-6))
+
+    def test_stale_jobs_are_requeued(self):
+        engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(engine)
+        Session = sessionmaker(bind=engine)
+        with Session() as db:
+            user = User(id="stale-owner", username="stale-owner", password_hash="x", role="researcher")
+            job = Job(id="stale-job", config={"name": "stale"}, status="running", stage="训练", owner_id=user.id)
+            job.updated_at = datetime.now(timezone.utc) - timedelta(minutes=30)
+            db.add_all([user, job])
+            db.commit()
+            with patch("app.api.v1.jobs.enqueue") as enqueue:
+                self.assertEqual(recover_stale_jobs(db), 1)
+                enqueue.assert_called_once_with("stale-job")
+            self.assertEqual(db.get(Job, "stale-job").status, "queued")
+
+
+if __name__ == "__main__":
+    unittest.main()

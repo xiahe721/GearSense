@@ -1,0 +1,117 @@
+export type User = {
+  id: string;
+  username: string;
+  role: string;
+  is_active: boolean;
+  created_at?: string;
+};
+export type Dataset = {
+  id: string;
+  dataset_id: string;
+  version: string;
+  name: string;
+  source_uri: string;
+  source_type: string;
+  status: string;
+  owner_id: string;
+  created_at: string;
+  manifest: Record<string, any>;
+};
+export type Job = {
+  id: string;
+  kind: string;
+  status: string;
+  progress: number;
+  stage: string;
+  config: Record<string, any>;
+  result: Record<string, any> | null;
+  error: string | null;
+  cancel_requested: boolean;
+  created_at: string;
+  updated_at: string;
+};
+export type Model = {
+  id: string;
+  name: string;
+  version: string;
+  job_id: string;
+  artifact_uri: string;
+  metadata: Record<string, any>;
+  is_active: boolean;
+  created_at: string;
+};
+const API = import.meta.env.VITE_API_URL ?? "";
+export const uploadMetadataSchema = z.object({
+  dataset_id: z.string().min(1).max(120),
+  version: z.string().min(1).max(64),
+  name: z.string().min(1).max(255),
+});
+
+export function token() {
+  return localStorage.getItem("gearsense_token");
+}
+export async function request<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (!(init.body instanceof FormData))
+    headers.set("Content-Type", "application/json");
+  const access = token();
+  if (access) headers.set("Authorization", `Bearer ${access}`);
+  const response = await fetch(
+    /^[a-z][a-z\d+.-]*:\/\//i.test(path) ? path : `${API}${path}`,
+    { ...init, headers },
+  );
+  if (!response.ok)
+    throw new Error(
+      (await response.json().catch(() => ({}))).detail ||
+        `请求失败 (${response.status})`,
+    );
+  return response.json();
+}
+export async function signIn(username: string, password: string) {
+  const result = await request<{ access_token: string; user: User }>(
+    "/api/v1/auth/login",
+    { method: "POST", body: JSON.stringify({ username, password }) },
+  );
+  localStorage.setItem("gearsense_token", result.access_token);
+  localStorage.setItem("gearsense_user", JSON.stringify(result.user));
+  return result.user;
+}
+export async function createUpload(filename: string) {
+  return request<{
+    upload_id: string;
+    upload_url: string;
+    upload_mode: string;
+  }>(
+    `/api/v1/datasets/upload-sessions?filename=${encodeURIComponent(filename)}`,
+    { method: "POST" },
+  );
+}
+export async function uploadFile(uploadUrl: string, file: File) {
+  if (/^[a-z][a-z\d+.-]*:\/\//i.test(uploadUrl)) {
+    const response = await fetch(uploadUrl, {
+      method: "PUT",
+      body: file,
+      headers: { "Content-Type": file.type || "application/octet-stream" },
+    });
+    if (!response.ok) throw new Error(`上传失败 (${response.status})`);
+    return response;
+  }
+  const body = new FormData();
+  body.append("file", file);
+  return request(uploadUrl, { method: "PUT", body });
+}
+export async function completeUpload(
+  uploadId: string,
+  payload: { dataset_id: string; version: string; name: string },
+) {
+  const safePayload = uploadMetadataSchema.parse(payload);
+  const query = new URLSearchParams(safePayload).toString();
+  return request<Dataset>(
+    `/api/v1/datasets/upload-sessions/${uploadId}/complete?${query}`,
+    { method: "POST" },
+  );
+}
+import { z } from "zod";

@@ -1,0 +1,38 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class Settings:
+    project_root: Path
+    data_root: Path
+    database_url: str
+    redis_url: str
+    environment: str
+    object_storage_url: str | None
+    object_storage_bucket: str
+    object_storage_access_key: str | None
+    object_storage_secret_key: str | None
+    secret_key: str
+    allowed_import_roots: tuple[Path, ...]
+    admin_username: str
+    admin_password: str
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        root = Path(__file__).resolve().parents[3]
+        raw_root = Path(os.getenv("A6_DATA_ROOT", "../a6-data")).expanduser()
+        data_root = raw_root if raw_root.is_absolute() else (root / raw_root).resolve()
+        raw_allowed = os.getenv("A6_ALLOWED_IMPORT_ROOTS", str(data_root))
+        allowed = tuple((root / Path(p.strip())).resolve() if not Path(p.strip()).is_absolute() else Path(p.strip()).resolve() for p in raw_allowed.split(",") if p.strip())
+        return cls(root, data_root, os.getenv("A6_DATABASE_URL", f"sqlite:///{data_root / 'gearsense.sqlite3'}"), os.getenv("A6_REDIS_URL", "redis://localhost:6379/0"), os.getenv("A6_ENV", "development"), os.getenv("A6_OBJECT_STORAGE_URL") or None, os.getenv("A6_OBJECT_STORAGE_BUCKET", "gearsense"), os.getenv("A6_OBJECT_STORAGE_ACCESS_KEY") or None, os.getenv("A6_OBJECT_STORAGE_SECRET_KEY") or None, os.getenv("A6_SECRET_KEY", "development-secret"), allowed or (data_root,), os.getenv("A6_BOOTSTRAP_ADMIN_USERNAME", "admin"), os.getenv("A6_BOOTSTRAP_ADMIN_PASSWORD", "change-me"))
+
+    def ensure_dirs(self) -> None:
+        for part in ("datasets", "uploads", "artifacts/runs", "artifacts/models", "cache", "logs"):
+            (self.data_root / part).mkdir(parents=True, exist_ok=True)
+
+
+settings = Settings.from_env()

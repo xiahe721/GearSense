@@ -1,0 +1,34 @@
+[project]
+name = "a6-rotating-machinery-fault-diagnosis"
+version = "0.1.0"
+description = "A6 旋转机械故障智能诊断系统 —— 课程设计 (数据清洗 / 特征与建模)"
+requires-python = ">=3.11"
+dependencies = [
+    # 第一步 EDA 与第二步清洗只需要这两个
+    "numpy>=1.26",
+    "matplotlib>=3.8",
+    # 第三步建模追加
+    "scikit-learn>=1.4",     # 随机森林 / SVM / KNN / 逻辑回归 / 梯度提升 / 指标
+    "scipy>=1.11",           # scikit-learn 依赖(本项目不直接调用)
+    "pywavelets>=1.4",       # 连续小波变换(CWT)生成时频图
+    "torch>=2.2",            # CNN 训练(GPU)
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
+    "psycopg[binary]>=3.2",
+    "redis>=5.0",
+    "rq>=2.0",
+    "python-multipart>=0.0.9",
+    "boto3>=1.35",
+    "joblib>=1.3",
+]
+
+[tool.uv]
+# 说明:
+#  * 数据集较大(原始 1.6 GB / 清洗后 0.63 GB / D2 训练集 0.33 GB),
+#    不适合放进版本库; `uv sync` 只装依赖, 不会触碰数据目录。
+#  * torch 默认安装的是 CUDA 版(PyPI 轮子自带 CUDA 运行库)。
+#    若机器没有 GPU, 改用 CPU 版以节省约 5 GB 磁盘:
+#      uv pip install --index-url https://download.pytorch.org/whl/cpu torch
+package = false

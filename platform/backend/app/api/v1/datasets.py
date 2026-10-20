@@ -1,0 +1,155 @@
+from __future__ import annotations
+import csv
+import json
+import uuid
+import zipfile
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+import numpy as np
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from app.auth.dependencies import current_user, require_roles
+from app.config import settings
+from app.db.models import DatasetVersion, User
+from app.db.session import get_db
+from app.ml.features import CLASS_CN
+from app.ml.training import CHANNELS, FEATURE_MODES, MODEL_DEFS, dataset_root, legacy_dataset, split_rows
+from app.schemas.api import DatasetImportRequest
+from app.storage.filesystem import manifest, resolve_import_path
+from app.storage.object_store import enabled as object_storage_enabled, presigned_put, download as download_object
+
+router = APIRouter(prefix="/datasets", tags=["datasets"])
+version_router = APIRouter(prefix="/dataset-versions", tags=["dataset-versions"])
+def view(item: DatasetVersion) -> dict:
+    return {"id": item.id, "dataset_id": item.dataset_id, "version": item.version, "name": item.name, "source_uri": item.source_uri, "source_type": item.source_type, "status": item.status, "manifest": item.manifest, "owner_id": item.owner_id, "created_at": item.created_at}
+
+@router.get("")
+def catalog(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return versions(user, db)
+
+@router.get("/metadata")
+def metadata(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return {"datasets": [view(x) for x in db.scalars(select(DatasetVersion).order_by(DatasetVersion.created_at.desc())).all()], "channels": CHANNELS, "models": MODEL_DEFS, "feature_modes": FEATURE_MODES}
+
+@router.get("/versions")
+def versions(user: User = Depends(current_user), db: Session = Depends(get_db)): return [view(x) for x in db.scalars(select(DatasetVersion).order_by(DatasetVersion.created_at.desc())).all()]
+
+@version_router.get("")
+def version_catalog(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return versions(user, db)
+
+@version_router.get("/{version_id}")
+def version_detail(version_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return detail(version_id, user, db)
+
+@router.get("/{version_id}")
+def detail(version_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    item = db.get(DatasetVersion, version_id)
+    if not item: raise HTTPException(404, "数据集版本不存在")
+    return view(item)
+
+@router.post("/import")
+def import_directory(payload: DatasetImportRequest, user: User = Depends(require_roles("admin")), db: Session = Depends(get_db)):
+    if db.scalar(select(DatasetVersion).where(DatasetVersion.dataset_id == payload.dataset_id, DatasetVersion.version == payload.version)):
+        raise HTTPException(409, "数据集版本已存在")
+    path = resolve_import_path(payload.path); data = manifest(path, payload.dataset_id, payload.version, payload.name, payload.checksum)
+    if data["validation"]["status"] == "invalid": raise HTTPException(400, "目录中没有可用数据文件")
+    item = DatasetVersion(id=uuid.uuid4().hex, dataset_id=payload.dataset_id, version=payload.version, name=payload.name, source_uri=path.as_uri(), source_type="mounted_path", manifest=data, status="validated", owner_id=user.id); db.add(item); db.commit(); db.refresh(item); return view(item)
+
+@router.post("/upload-sessions")
+def create_upload(filename: str, user: User = Depends(require_roles("admin", "researcher"))):
+    upload_id = uuid.uuid4().hex; safe_name = Path(filename).name; directory = settings.data_root / "uploads" / upload_id; directory.mkdir(parents=True, exist_ok=True); destination = directory / safe_name
+    if object_storage_enabled():
+        key = f"uploads/{user.id}/{upload_id}/{safe_name}"
+        (directory / "session.json").write_text(json.dumps({"mode": "object", "key": key, "owner_id": user.id, "filename": safe_name}), encoding="utf-8")
+        return {"upload_id": upload_id, "upload_url": presigned_put(key), "upload_mode": "object"}
+    (directory / "session.json").write_text(json.dumps({"mode": "filesystem", "path": str(destination), "owner_id": user.id, "filename": safe_name}), encoding="utf-8")
+    return {"upload_id": upload_id, "upload_url": f"/api/v1/datasets/upload-sessions/{upload_id}/file", "upload_mode": "filesystem"}
+
+def _session(upload_id: str) -> tuple[Path, dict]:
+    directory = settings.data_root / "uploads" / upload_id
+    file = directory / "session.json"
+    if not file.exists(): raise HTTPException(404, "上传会话不存在")
+    return directory, json.loads(file.read_text(encoding="utf-8"))
+
+@router.put("/upload-sessions/{upload_id}/file")
+async def upload_file(upload_id: str, file: UploadFile = File(...), user: User = Depends(require_roles("admin", "researcher"))):
+    _, session = _session(upload_id)
+    if session["owner_id"] != user.id: raise HTTPException(404, "上传会话不存在")
+    if session.get("mode") == "object": raise HTTPException(400, "该上传会话需要直接上传到对象存储")
+    destination = Path(session["path"])
+    with destination.open("wb") as handle:
+        while chunk := await file.read(1024 * 1024): handle.write(chunk)
+    return {"upload_id": upload_id, "status": "uploaded", "size_bytes": destination.stat().st_size}
+
+@router.post("/upload-sessions/{upload_id}/complete")
+def complete_upload(upload_id: str, dataset_id: str, version: str, name: str, user: User = Depends(require_roles("admin", "researcher")), db: Session = Depends(get_db)):
+    directory, session = _session(upload_id)
+    if session["owner_id"] != user.id: raise HTTPException(404, "上传会话不存在")
+    if db.scalar(select(DatasetVersion).where(DatasetVersion.dataset_id == dataset_id, DatasetVersion.version == version)):
+        raise HTTPException(409, "数据集版本已存在")
+    uploaded = Path(session["path"]) if session.get("mode") != "object" else directory / session["filename"]
+    if session.get("mode") == "object": download_object(session["key"], uploaded)
+    if not uploaded.exists(): raise HTTPException(400, "上传文件不存在")
+    if uploaded.suffix.lower() == ".zip":
+        extract_root = directory / "dataset"
+        extract_root.mkdir(exist_ok=True)
+        with zipfile.ZipFile(uploaded) as archive:
+            for member in archive.infolist():
+                target = (extract_root / member.filename).resolve()
+                if not str(target).startswith(str(extract_root.resolve()) + "/"):
+                    raise HTTPException(400, "压缩包包含非法路径")
+            archive.extractall(extract_root)
+        roots = [p for p in extract_root.iterdir() if p.is_dir()]
+        directory = roots[0] if len(roots) == 1 and (roots[0] / "segments.csv").exists() else extract_root
+    data = manifest(directory, dataset_id, version, name, include_checksum=True)
+    if data["validation"]["status"] == "invalid": raise HTTPException(400, "上传内容中没有可用数据文件")
+    item = DatasetVersion(id=uuid.uuid4().hex, dataset_id=dataset_id, version=version, name=name, source_uri=directory.as_uri(), source_type="browser_upload", manifest=data, status="validated", owner_id=user.id); db.add(item); db.commit(); db.refresh(item)
+    (settings.data_root / "uploads" / upload_id / "session.json").unlink(missing_ok=True)
+    return view(item)
+
+@router.get("/{version_id}/signal")
+def signal_preview(version_id: str, channel: int = Query(5, ge=0, le=7), limit: int = Query(256, ge=16, le=4096), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    item = db.get(DatasetVersion, version_id)
+    if not item: raise HTTPException(404, "数据集版本不存在")
+    root = Path(unquote(urlparse(item.source_uri).path))
+    segments = root / "segments.csv"
+    if not segments.exists(): raise HTTPException(404, "该数据集没有可预览的 segments.csv")
+    with segments.open(encoding="utf-8", newline="") as handle: row = next(csv.DictReader(handle), None)
+    if not row: raise HTTPException(404, "数据集为空")
+    filename = row.get("file", "")
+    signal_path = root / "signals" / (filename if filename.endswith(".npy") else f"{filename}.npy")
+    if not signal_path.exists(): signal_path = root / (filename if filename.endswith(".npy") else f"{filename}.npy")
+    if not signal_path.exists(): raise HTTPException(404, "找不到对应信号文件")
+    signal = np.load(signal_path, mmap_mode="r")
+    if signal.ndim != 2 or signal.shape[1] <= channel: raise HTTPException(400, "信号通道格式不正确")
+    start, length = int(row.get("start") or 0), int(row.get("length") or min(signal.shape[0], 2048))
+    values = np.asarray(signal[start:start + length, channel], dtype=float)
+    step = max(1, len(values) // limit)
+    return {"file": filename, "channel": channel, "values": [round(float(value), 6) for value in values[::step]]}
+
+def seed_legacy(db: Session, owner_id: str):
+    if db.scalar(select(DatasetVersion)): return
+    for dataset_id in ("d1", "d2", "d3", "d4"):
+        try: definition, rows = legacy_dataset(dataset_id)
+        except (OSError, ValueError): continue
+        prepared = split_rows(rows); source = dataset_root().resolve()
+        data = manifest(source, dataset_id, "legacy", definition["name"])
+        data.update({"format": "a6_dataset_clean", "segment_count": len(rows), "window": int(rows[0]["length"]), "classes": [{"id": cls, "name": CLASS_CN[definition["subset"]].get(cls, cls), "segments": sum(r["cls"] == cls for r in rows)} for cls in sorted({r["cls"] for r in rows})], "split": {"train": sum(r["split"] == "train" for r in prepared), "gap": sum(r["split"] == "gap" for r in prepared), "test": sum(r["split"] == "test" for r in prepared)}, "validation": {"status": "validated", "errors": []}})
+        db.add(DatasetVersion(id=uuid.uuid4().hex, dataset_id=dataset_id, version="legacy", name=definition["name"], source_uri=source.as_uri(), source_type="legacy_local", manifest=data, status="validated", owner_id=owner_id))
+    db.commit()
+
+def normalize_legacy(db: Session) -> None:
+    changed = False
+    for item in db.scalars(select(DatasetVersion).where(DatasetVersion.source_type == "legacy_local")).all():
+        classes = item.manifest.get("overview", {}).get("classes", item.manifest.get("classes", []))
+        if isinstance(classes, list) and (not classes or isinstance(classes[0], dict)) and all("train" in entry and "test" in entry for entry in classes) and item.manifest.get("overview", {}).get("channel_stats") is not None:
+            continue
+        source = Path(item.source_uri.replace("file://", ""))
+        try:
+            item.manifest = {**item.manifest, **manifest(source, item.dataset_id, item.version, item.name)}
+            item.manifest["format"] = "a6_dataset_clean"
+            changed = True
+        except (OSError, ValueError): continue
+    if changed: db.commit()

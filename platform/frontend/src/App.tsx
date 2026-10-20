@@ -1,0 +1,1573 @@
+import { useState } from "react";
+import type { FormEvent, ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useLocation, useNavigate } from "react-router-dom";
+import {
+  Activity,
+  BarChart3,
+  CheckCircle2,
+  Database,
+  FileArchive,
+  LogOut,
+  Play,
+  Plus,
+  Settings2,
+  ShieldCheck,
+  Upload,
+  UserCircle,
+  WandSparkles,
+  XCircle,
+  ExternalLink,
+} from "lucide-react";
+import {
+  completeUpload,
+  createUpload,
+  Dataset,
+  Job,
+  Model,
+  request,
+  signIn,
+  uploadFile,
+  User,
+} from "./api/client";
+
+type Page =
+  | "dashboard"
+  | "datasets"
+  | "workflow"
+  | "jobs"
+  | "models"
+  | "predict"
+  | "profile"
+  | "admin";
+const nav: Array<[Page, string, typeof BarChart3]> = [
+  ["dashboard", "概览", BarChart3],
+  ["datasets", "数据集", Database],
+  ["workflow", "训练工作流", WandSparkles],
+  ["jobs", "任务与评估", Activity],
+  ["models", "模型注册表", Settings2],
+  ["predict", "在线预测", Play],
+  ["profile", "账户", UserCircle],
+  ["admin", "管理", ShieldCheck],
+];
+function routeToPage(pathname: string): Page {
+  const value = pathname.replace(/^\/+/, "") as Page;
+  return nav.some(([id]) => id === value) ? value : "dashboard";
+}
+
+function Panel({
+  title,
+  children,
+  action,
+}: {
+  title: string;
+  children: ReactNode;
+  action?: ReactNode;
+}) {
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <h3>{title}</h3>
+        {action ?? <span>GEARSENSE</span>}
+      </div>
+      {children}
+    </section>
+  );
+}
+function Notice({
+  children,
+  tone = "info",
+}: {
+  children: ReactNode;
+  tone?: "info" | "error" | "success";
+}) {
+  return <div className={`notice ${tone}`}>{children}</div>;
+}
+function Login({ onLogin }: { onLogin: (user: User) => void }) {
+  const [username, setUsername] = useState("admin");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    try {
+      onLogin(await signIn(username, password));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "登录失败");
+    }
+  }
+  return (
+    <main className="login">
+      <form className="login-card" onSubmit={submit}>
+        <div className="logo-box">GS</div>
+        <span className="eyebrow">GEARSENSE</span>
+        <h1>旋转机械故障诊断平台</h1>
+        <p>数据版本、训练任务、评估结果和模型文件统一留存。</p>
+        <label>
+          用户名
+          <input
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+          />
+        </label>
+        <label>
+          密码
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </label>
+        {error && <div className="error">{error}</div>}
+        <button className="primary">
+          登录 <Play size={16} />
+        </button>
+      </form>
+    </main>
+  );
+}
+function App() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [user, setUser] = useState<User | null>(() => {
+    const raw = localStorage.getItem("gearsense_user");
+    return raw ? JSON.parse(raw) : null;
+  });
+  const routePage = routeToPage(location.pathname);
+  if (!user) return <Login onLogin={setUser} />;
+  const page =
+    (routePage === "admin" && user.role !== "admin") ||
+    (routePage === "workflow" && user.role === "viewer")
+      ? "dashboard"
+      : routePage;
+  const setPage = (next: Page) =>
+    navigate(next === "dashboard" ? "/" : `/${next}`);
+  function logout() {
+    localStorage.removeItem("gearsense_user");
+    localStorage.removeItem("gearsense_token");
+    setUser(null);
+  }
+  return (
+    <div className="shell">
+      <aside>
+        <div className="brand">
+          <div className="logo-box">GS</div>
+          <div>
+            <b>GearSense</b>
+            <small>DIAGNOSIS PLATFORM</small>
+          </div>
+        </div>
+        <nav>
+          {nav
+            .filter(
+              ([id]) =>
+                (id !== "admin" || user.role === "admin") &&
+                (id !== "workflow" || user.role !== "viewer"),
+            )
+            .map(([id, label, Icon]) => (
+              <button
+                className={page === id ? "active" : ""}
+                onClick={() => setPage(id)}
+                key={id}
+              >
+                <Icon size={17} />
+                {label}
+              </button>
+            ))}
+        </nav>
+        <button className="logout" onClick={logout}>
+          <LogOut size={16} />
+          退出登录
+        </button>
+      </aside>
+      <main>
+        <header>
+          <div>
+            <span className="eyebrow">A6 / WORKSPACE</span>
+            <h1>{nav.find(([id]) => id === page)?.[1]}</h1>
+          </div>
+          <span className="account">
+            {user.username} · {user.role}
+          </span>
+        </header>
+        {page === "dashboard" && (
+          <Dashboard go={setPage} canTrain={user.role !== "viewer"} />
+        )}
+        {page === "datasets" && <Datasets user={user} />}
+        {page === "workflow" && (
+          <Workflow onSubmitted={() => setPage("jobs")} />
+        )}
+        {page === "jobs" && <Jobs user={user} />}
+        {page === "models" && <Models />}
+        {page === "predict" && <Predict />}
+        {page === "profile" && <Profile user={user} />}
+        {page === "admin" && <Admin />}
+      </main>
+    </div>
+  );
+}
+
+function Dashboard({
+  go,
+  canTrain,
+}: {
+  go: (page: Page) => void;
+  canTrain: boolean;
+}) {
+  const datasets = useQuery({
+    queryKey: ["datasets"],
+    queryFn: () => request<Dataset[]>("/api/v1/datasets/versions"),
+  });
+  const jobs = useQuery({
+    queryKey: ["jobs"],
+    queryFn: () => request<Job[]>("/api/v1/jobs"),
+  });
+  return (
+    <section className="page">
+      <div className="hero">
+        <div>
+          <span className="eyebrow">WORKSPACE</span>
+          <h2>从数据到诊断结果，一条工作流完成。</h2>
+          <p>数据版本、参数、评估指标和模型文件都留在可追溯的任务记录里。</p>
+        </div>
+        {canTrain && (
+          <button className="primary" onClick={() => go("workflow")}>
+            开始训练 <WandSparkles size={16} />
+          </button>
+        )}
+      </div>
+      <div className="stats">
+        <Stat label="数据集版本" value={datasets.data?.length ?? 0} />
+        <Stat label="训练任务" value={jobs.data?.length ?? 0} />
+        <Stat
+          label="已完成"
+          value={jobs.data?.filter((j) => j.status === "completed").length ?? 0}
+        />
+        <Stat
+          label="失败任务"
+          value={jobs.data?.filter((j) => j.status === "failed").length ?? 0}
+        />
+      </div>
+      <div className="grid">
+        <Panel title="最近任务">
+          <div className="list">
+            {jobs.data?.slice(0, 5).map((job) => (
+              <div className="row" key={job.id}>
+                <div>
+                  <b>{job.config.name ?? job.id.slice(0, 8)}</b>
+                  <small>
+                    {job.config.dataset_name ?? job.config.dataset_id} ·{" "}
+                    {job.stage}
+                  </small>
+                </div>
+                <span className={`status ${job.status}`}>
+                  {job.status === "running" ? `${job.progress}%` : job.status}
+                </span>
+              </div>
+            ))}
+          </div>
+        </Panel>
+        <Panel title="使用路径">
+          <div className="path">
+            <p>
+              <Database size={17} />
+              登记或上传数据版本
+            </p>
+            <p>
+              <Settings2 size={17} />
+              按步骤配置训练工作流
+            </p>
+            <p>
+              <BarChart3 size={17} />
+              查看评估并注册模型
+            </p>
+          </div>
+        </Panel>
+      </div>
+    </section>
+  );
+}
+function Stat({ label, value }: { label: string; value: string | number }) {
+  return (
+    <div className="stat">
+      <span>{label}</span>
+      <strong>{value}</strong>
+      <small>平台状态</small>
+    </div>
+  );
+}
+
+function Datasets({ user }: { user: User }) {
+  const data = useQuery({
+    queryKey: ["datasets"],
+    queryFn: () => request<Dataset[]>("/api/v1/datasets/versions"),
+  });
+  const [selected, setSelected] = useState("");
+  const [mode, setMode] = useState<"mounted" | "upload">("upload");
+  const [name, setName] = useState("");
+  const [datasetId, setDatasetId] = useState("");
+  const [version, setVersion] = useState("v1");
+  const [path, setPath] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [message, setMessage] = useState("");
+  const detail = useQuery({
+    queryKey: ["dataset", selected],
+    queryFn: () => request<Dataset>(`/api/v1/datasets/${selected}`),
+    enabled: Boolean(selected),
+  });
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setMessage("");
+    try {
+      const id = datasetId || name.toLowerCase().trim().replace(/\s+/g, "-");
+      if (mode === "mounted") {
+        await request("/api/v1/datasets/import", {
+          method: "POST",
+          body: JSON.stringify({
+            dataset_id: id,
+            name,
+            version,
+            path,
+            checksum: true,
+          }),
+        });
+      } else {
+        if (!file) throw new Error("请选择 ZIP 数据集文件");
+        const session = await createUpload(file.name);
+        await uploadFile(session.upload_url, file);
+        await completeUpload(session.upload_id, {
+          dataset_id: id,
+          version,
+          name,
+        });
+      }
+      setMessage("数据集版本已登记");
+      data.refetch();
+      setName("");
+      setDatasetId("");
+      setPath("");
+      setFile(null);
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "导入失败");
+    }
+  }
+  return (
+    <section className="page">
+      <div className="heading">
+        <div>
+          <span className="eyebrow">DATA CATALOG</span>
+          <h2>数据集目录</h2>
+          <p>版本不可变，ZIP 上传需包含 segments.csv 和 signals/。</p>
+        </div>
+      </div>
+      <div className="grid">
+        <Panel title="已登记版本">
+          <div className="list">
+            {data.data?.map((item) => (
+              <button
+                className={`row selectable ${selected === item.id ? "selected" : ""}`}
+                key={item.id}
+                onClick={() => setSelected(item.id)}
+              >
+                <div>
+                  <b>{item.name}</b>
+                  <small>
+                    {item.dataset_id} · {item.version} · {item.source_type}
+                  </small>
+                </div>
+                <span className="status completed">{item.status}</span>
+              </button>
+            ))}
+          </div>
+        </Panel>
+        {user.role !== "viewer" ? (
+          <Panel title="添加自定义数据集">
+            <div className="segmented">
+              <button
+                className={mode === "upload" ? "active" : ""}
+                onClick={() => setMode("upload")}
+              >
+                <Upload size={15} />
+                浏览器 ZIP 上传
+              </button>
+              <button
+                className={mode === "mounted" ? "active" : ""}
+                onClick={() => setMode("mounted")}
+              >
+                <Database size={15} />
+                服务器目录登记
+              </button>
+            </div>
+            <form className="form" onSubmit={submit}>
+              <label>
+                显示名称
+                <input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  required
+                />
+              </label>
+              <label>
+                数据集 ID
+                <input
+                  value={datasetId}
+                  onChange={(e) => setDatasetId(e.target.value)}
+                  placeholder="例如 custom-bearing"
+                />
+              </label>
+              <label>
+                版本
+                <input
+                  value={version}
+                  onChange={(e) => setVersion(e.target.value)}
+                  required
+                />
+              </label>
+              {mode === "upload" ? (
+                <label>
+                  ZIP 文件
+                  <input
+                    type="file"
+                    accept=".zip"
+                    onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+                    required
+                  />
+                  <small>
+                    <FileArchive size={14} /> 包含 segments.csv、signals/*.npy
+                  </small>
+                </label>
+              ) : (
+                <label>
+                  服务器路径
+                  <input
+                    value={path}
+                    onChange={(e) => setPath(e.target.value)}
+                    placeholder="/srv/a6-data/imports/example"
+                    required
+                  />
+                </label>
+              )}
+              <button className="secondary">
+                {mode === "upload" ? (
+                  <Upload size={16} />
+                ) : (
+                  <Database size={16} />
+                )}{" "}
+                登记并扫描
+              </button>
+              {message && (
+                <Notice tone={message.includes("失败") ? "error" : "success"}>
+                  {message}
+                </Notice>
+              )}
+            </form>
+          </Panel>
+        ) : (
+          <Panel title="数据集权限">
+            <Notice>查看者可以浏览已登记版本，但不能添加或上传数据集。</Notice>
+          </Panel>
+        )}
+      </div>
+      {selected && detail.data && <DatasetDetail dataset={detail.data} />}
+    </section>
+  );
+}
+function DatasetDetail({ dataset }: { dataset: Dataset }) {
+  const overview = dataset.manifest.overview ?? dataset.manifest;
+  const signal = useQuery({
+    queryKey: ["signal", dataset.id],
+    queryFn: () =>
+      request<{ values: number[]; file: string; channel: number }>(
+        `/api/v1/datasets/${dataset.id}/signal?channel=5`,
+      ),
+    enabled: Boolean(overview.segment_count),
+  });
+  const classes = overview.classes ?? [];
+  return (
+    <div className="detail-stack">
+      <Panel title="数据集概览">
+        <div className="detail-stats">
+          <Stat label="片段数" value={overview.segment_count ?? 0} />
+          <Stat
+            label="文件数"
+            value={overview.file_count ?? dataset.manifest.file_count ?? 0}
+          />
+          <Stat label="采样率" value={`${overview.sampling_rate ?? 5120} Hz`} />
+          <Stat label="窗口" value={overview.window ?? "-"} />
+        </div>
+        <div className="metadata-grid">
+          <div>
+            <b>来源</b>
+            <span>{dataset.source_type}</span>
+          </div>
+          <div>
+            <b>格式</b>
+            <span>{dataset.manifest.format ?? "directory"}</span>
+          </div>
+          <div>
+            <b>校验</b>
+            <span>{dataset.manifest.validation?.status ?? dataset.status}</span>
+          </div>
+          <div>
+            <b>切分</b>
+            <span>
+              {overview.split
+                ? `训练 ${overview.split.train} / 测试 ${overview.split.test}`
+                : "未提供"}
+            </span>
+          </div>
+        </div>
+      </Panel>
+      <div className="grid">
+        <Panel title="类别分布">
+          <div className="list">
+            {classes.map((item: any) => (
+              <div className="row" key={item.id}>
+                <div>
+                  <span>{item.name ?? item.id}</span>
+                  <small>
+                    训练 {item.train ?? "-"} · 测试 {item.test ?? "-"}
+                  </small>
+                </div>
+                <strong>{item.segments ?? item.count ?? 0}</strong>
+              </div>
+            ))}
+          </div>
+        </Panel>
+        <Panel title="通道统计">
+          <div className="list">
+            {(overview.channel_stats ?? []).map((item: any) => (
+              <div className="row" key={item.channel}>
+                <span>{item.channel}</span>
+                <small>
+                  μ {Number(item.mean ?? 0).toFixed(3)} · σ{" "}
+                  {Number(item.std ?? 0).toFixed(3)}
+                </small>
+              </div>
+            ))}
+          </div>
+        </Panel>
+        <Panel title="信号预览">
+          <div className="signal-preview">
+            {signal.data ? (
+              <SignalChart values={signal.data.values} />
+            ) : (
+              <span className="muted">该数据集暂无可预览信号。</span>
+            )}
+          </div>
+        </Panel>
+      </div>
+    </div>
+  );
+}
+function SignalChart({ values }: { values: number[] }) {
+  const min = Math.min(...values),
+    max = Math.max(...values);
+  const points = values
+    .map(
+      (value, index) =>
+        `${(index / Math.max(values.length - 1, 1)) * 100},${100 - ((value - min) / Math.max(max - min, 1e-9)) * 100}`,
+    )
+    .join(" ");
+  return (
+    <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-label="信号预览">
+      <polyline
+        points={points}
+        fill="none"
+        stroke="#315a45"
+        strokeWidth="1.2"
+        vectorEffect="non-scaling-stroke"
+      />
+    </svg>
+  );
+}
+
+function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
+  const datasets = useQuery({
+    queryKey: ["datasets"],
+    queryFn: () => request<Dataset[]>("/api/v1/datasets/versions"),
+  });
+  const workflows = useQuery({
+    queryKey: ["workflows"],
+    queryFn: () =>
+      request<Array<{ id: string; name: string; config: Record<string, any> }>>(
+        "/api/v1/workflows",
+      ),
+  });
+  const [step, setStep] = useState(1);
+  const [dataset, setDataset] = useState("");
+  const [featureMode, setFeatureMode] = useState("compact");
+  const [groups, setGroups] = useState(["channel_std", "impulse", "spectrum"]);
+  const [channels, setChannels] = useState([5, 6, 7]);
+  const [model, setModel] = useState("random_forest");
+  const [name, setName] = useState("GearSense 训练");
+  const [preprocessing, setPreprocessing] = useState("dataset_default");
+  const [splitStrategy, setSplitStrategy] = useState("file_temporal");
+  const [epochs, setEpochs] = useState(8);
+  const [sampleLimit, setSampleLimit] = useState(1200);
+  const [batchSize, setBatchSize] = useState(64);
+  const [message, setMessage] = useState("");
+  const selectedDataset = datasets.data?.find((item) => item.id === dataset);
+  const selectedOverview =
+    selectedDataset?.manifest.overview ?? selectedDataset?.manifest;
+  const toggle = (
+    list: string[],
+    value: string,
+    setter: (next: string[]) => void,
+  ) =>
+    setter(
+      list.includes(value)
+        ? list.filter((item) => item !== value)
+        : [...list, value],
+    );
+  const toggleChannel = (value: number) =>
+    setChannels(
+      channels.includes(value)
+        ? channels.filter((item) => item !== value)
+        : [...channels, value],
+    );
+  async function submit() {
+    if (!dataset) return setMessage("请选择数据集版本");
+    try {
+      const workflow = await request<{ id: string }>("/api/v1/workflows", {
+        method: "POST",
+        body: JSON.stringify({
+          name,
+          config: {
+            dataset_version_id: dataset,
+            model_id: model,
+            feature_mode: featureMode,
+            feature_groups: groups,
+            channels,
+            preprocessing,
+            split_strategy: splitStrategy,
+            epochs,
+            sample_limit: sampleLimit,
+            batch_size: batchSize,
+          },
+        }),
+      });
+      await request("/api/v1/jobs", {
+        method: "POST",
+        body: JSON.stringify({
+          name,
+          workflow_id: workflow.id,
+          dataset_version_id: dataset,
+          model_id: model,
+          feature_mode: featureMode,
+          feature_groups: groups,
+          channels,
+          preprocessing,
+          split_strategy: splitStrategy,
+          epochs,
+          sample_limit: sampleLimit,
+          batch_size: batchSize,
+        }),
+      });
+      setMessage("任务已提交");
+      workflows.refetch();
+      onSubmitted();
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "提交失败");
+    }
+  }
+  return (
+    <section className="page">
+      <div className="heading">
+        <div>
+          <span className="eyebrow">TRAINING WORKFLOW</span>
+          <h2>配置一次训练</h2>
+          <p>按数据、预处理、特征、模型、提交五步保存可复现配置。</p>
+        </div>
+      </div>
+      <div className="stepper">
+        {["数据版本", "预处理与切分", "特征路线", "模型参数", "提交训练"].map(
+          (label, index) => (
+            <button
+              key={label}
+              className={
+                step === index + 1 ? "active" : step > index + 1 ? "done" : ""
+              }
+              onClick={() => setStep(index + 1)}
+            >
+              <span>{index + 1}</span>
+              {label}
+            </button>
+          ),
+        )}
+      </div>
+      <Panel title={`步骤 ${step}`}>
+        <div className="form">
+          {step === 1 && (
+            <>
+              <label>
+                数据集版本
+                <select
+                  value={dataset}
+                  onChange={(e) => setDataset(e.target.value)}
+                >
+                  <option value="">请选择</option>
+                  {datasets.data?.map((item) => (
+                    <option value={item.id} key={item.id}>
+                      {item.name} · {item.version}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {selectedDataset && (
+                <div className="dataset-summary">
+                  <b>{selectedDataset.name}</b>
+                  <span>
+                    {selectedOverview?.segment_count ?? 0} 段 ·{" "}
+                    {selectedOverview?.file_count ?? 0} 文件 ·{" "}
+                    {selectedOverview?.classes?.length ?? 0} 类
+                  </span>
+                  <span>
+                    采样率 {selectedOverview?.sampling_rate ?? 5120} Hz · 窗口{" "}
+                    {selectedOverview?.window ?? "—"}
+                  </span>
+                </div>
+              )}
+            </>
+          )}
+          {step === 2 && (
+            <>
+              <label>
+                预处理
+                <select
+                  value={preprocessing}
+                  onChange={(e) => setPreprocessing(e.target.value)}
+                >
+                  <option value="dataset_default">沿用数据集版本配置</option>
+                  <option value="zscore">Z-score 标准化</option>
+                  <option value="detrend_zscore">去趋势 + Z-score</option>
+                </select>
+              </label>
+              <label>
+                切分策略
+                <select
+                  value={splitStrategy}
+                  onChange={(e) => setSplitStrategy(e.target.value)}
+                >
+                  <option value="file_temporal">
+                    文件内时间切分（60/10/30）
+                  </option>
+                  <option value="random_grouped">按文件分组随机切分</option>
+                </select>
+              </label>
+            </>
+          )}
+          {step === 3 && (
+            <>
+              <label>
+                特征路线
+                <select
+                  value={featureMode}
+                  onChange={(e) => {
+                    setFeatureMode(e.target.value);
+                    setGroups(
+                      e.target.value === "compact"
+                        ? ["channel_std", "impulse", "spectrum"]
+                        : ["time", "frequency", "envelope"],
+                    );
+                  }}
+                >
+                  <option value="compact">实验选择特征（17 维）</option>
+                  <option value="rich">完整手工特征（202 维）</option>
+                </select>
+              </label>
+              <fieldset>
+                <legend>特征组</legend>
+                <div className="check-grid">
+                  {(featureMode === "compact"
+                    ? [
+                        ["channel_std", "通道标准差"],
+                        ["impulse", "冲击统计量"],
+                        ["spectrum", "频带能量"],
+                      ]
+                    : [
+                        ["time", "时域"],
+                        ["frequency", "频域"],
+                        ["envelope", "包络域"],
+                      ]
+                  ).map(([id, label]) => (
+                    <label className="check-item" key={id}>
+                      <input
+                        type="checkbox"
+                        checked={groups.includes(id)}
+                        onChange={() => toggle(groups, id, setGroups)}
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              <fieldset>
+                <legend>通道</legend>
+                <div className="check-grid channels">
+                  {[
+                    "Ch1 电机振动",
+                    "Ch2 行星齿轮箱 x",
+                    "Ch3 行星齿轮箱 y",
+                    "Ch4 行星齿轮箱 z",
+                    "Ch5 电机扭矩",
+                    "Ch6 减速器 x",
+                    "Ch7 减速器 y",
+                    "Ch8 减速器 z",
+                  ].map((label, index) => (
+                    <label className="check-item" key={label}>
+                      <input
+                        type="checkbox"
+                        checked={channels.includes(index)}
+                        onChange={() => toggleChannel(index)}
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            </>
+          )}
+          {step === 4 && (
+            <>
+              <label>
+                实验名称
+                <input value={name} onChange={(e) => setName(e.target.value)} />
+              </label>
+              <label>
+                模型
+                <select
+                  value={model}
+                  onChange={(e) => setModel(e.target.value)}
+                >
+                  <option value="random_forest">随机森林</option>
+                  <option value="svm_rbf">SVM (RBF)</option>
+                  <option value="logistic">逻辑回归</option>
+                  <option value="knn">KNN</option>
+                  <option value="histgb">梯度提升</option>
+                  <option value="cnn_wavelet">小波 CWT + CNN</option>
+                </select>
+              </label>
+              <div className="param-row">
+                <label>
+                  Epochs
+                  <input
+                    type="number"
+                    min="1"
+                    max="100"
+                    value={epochs}
+                    onChange={(e) => setEpochs(Number(e.target.value))}
+                  />
+                </label>
+                <label>
+                  样本上限
+                  <input
+                    type="number"
+                    min="200"
+                    max="6000"
+                    value={sampleLimit}
+                    onChange={(e) => setSampleLimit(Number(e.target.value))}
+                  />
+                </label>
+              </div>
+              <label>
+                Batch size
+                <input
+                  type="number"
+                  min="8"
+                  max="256"
+                  value={batchSize}
+                  onChange={(e) => setBatchSize(Number(e.target.value))}
+                />
+              </label>
+            </>
+          )}
+          {step === 5 && (
+            <>
+              <div className="review">
+                <b>{name}</b>
+                <span>
+                  数据集：
+                  {datasets.data?.find((item) => item.id === dataset)?.name ??
+                    "未选择"}
+                </span>
+                <span>
+                  预处理：{preprocessing} · 切分：{splitStrategy}
+                </span>
+                <span>模型：{model}</span>
+                <span>
+                  特征：{featureMode} · {groups.join("、")}
+                </span>
+                <span>
+                  通道：{channels.length} 个 · Epochs：{epochs} · 样本：
+                  {sampleLimit}
+                </span>
+              </div>
+              <button className="primary" onClick={submit}>
+                提交训练 <Play size={16} />
+              </button>
+            </>
+          )}
+          {step < 5 && (
+            <button className="primary" onClick={() => setStep(step + 1)}>
+              下一步 <WandSparkles size={16} />
+            </button>
+          )}
+          {step > 1 && step < 5 && (
+            <button className="secondary" onClick={() => setStep(step - 1)}>
+              上一步
+            </button>
+          )}
+          {message && (
+            <Notice tone={message.includes("失败") ? "error" : "success"}>
+              {message}
+            </Notice>
+          )}
+        </div>
+      </Panel>
+      <Panel title="已保存工作流">
+        <div className="list">
+          {workflows.data?.length ? (
+            workflows.data.slice(0, 5).map((item) => (
+              <div className="row" key={item.id}>
+                <div>
+                  <b>{item.name}</b>
+                  <small>
+                    {item.config.model_id ?? "—"} ·{" "}
+                    {item.config.split_strategy ?? "file_temporal"}
+                  </small>
+                </div>
+                <span className="status completed">已保存</span>
+              </div>
+            ))
+          ) : (
+            <span className="muted">还没有保存的工作流。</span>
+          )}
+        </div>
+      </Panel>
+    </section>
+  );
+}
+
+function Jobs({ user }: { user: User }) {
+  const location = useLocation();
+  const data = useQuery({
+    queryKey: ["jobs"],
+    queryFn: () => request<Job[]>("/api/v1/jobs"),
+    refetchInterval: 2500,
+  });
+  const models = useQuery({
+    queryKey: ["models"],
+    queryFn: () => request<Model[]>("/api/v1/models"),
+  });
+  const [selected, setSelected] = useState(
+    () => new URLSearchParams(location.search).get("job") ?? "",
+  );
+  const [registerMessage, setRegisterMessage] = useState("");
+  const detail = useQuery({
+    queryKey: ["job", selected],
+    queryFn: () => request<Job>(`/api/v1/jobs/${selected}`),
+    enabled: Boolean(selected),
+    refetchInterval: selected ? 2500 : false,
+  });
+  async function cancel(id: string) {
+    await request(`/api/v1/jobs/${id}/cancel`, { method: "POST" });
+    data.refetch();
+    if (selected === id) detail.refetch();
+  }
+  async function retry(id: string) {
+    const next = await request<Job>(`/api/v1/jobs/${id}/retry`, {
+      method: "POST",
+    });
+    setSelected(next.id);
+    data.refetch();
+  }
+  async function register() {
+    if (!detail.data) return;
+    try {
+      await request("/api/v1/models", {
+        method: "POST",
+        body: JSON.stringify({
+          name: detail.data.config.name ?? "GearSense 模型",
+          version: "1",
+          job_id: detail.data.id,
+          metadata: { registered_from: user.username },
+        }),
+      });
+      setRegisterMessage("模型已注册");
+      await models.refetch();
+    } catch (err) {
+      setRegisterMessage(err instanceof Error ? err.message : "注册失败");
+    }
+  }
+  async function unregister() {
+    const registered = models.data?.find((item) => item.job_id === selected);
+    if (!registered) return;
+    if (!window.confirm("确认注销这个已注册模型吗？")) return;
+    try {
+      await request(`/api/v1/models/${registered.id}`, { method: "DELETE" });
+      setRegisterMessage("模型已注销");
+      await models.refetch();
+    } catch (err) {
+      setRegisterMessage(err instanceof Error ? err.message : "注销失败");
+    }
+  }
+  const result = detail.data?.result;
+  const metrics = result?.metrics;
+  const registeredModel = selected
+    ? models.data?.find((item) => item.job_id === selected)
+    : undefined;
+  return (
+    <section className="page">
+      <div className="heading">
+        <div>
+          <span className="eyebrow">RUNS & EVALUATION</span>
+          <h2>任务与评估</h2>
+          <p>点击任务查看指标、混淆矩阵和模型注册操作。</p>
+        </div>
+      </div>
+      <Panel title="训练任务">
+        <div className="list">
+          {data.data?.map((job) => (
+            <div
+              className={`row selectable ${selected === job.id ? "selected" : ""}`}
+              key={job.id}
+              onClick={() => setSelected(job.id)}
+              role="button"
+              tabIndex={0}
+            >
+              <div>
+                <b>{job.config.name ?? job.id}</b>
+                <small>
+                  {job.config.dataset_name ?? job.config.dataset_id} ·{" "}
+                  {job.stage}
+                </small>
+              </div>
+              <div className="row-actions">
+                <span className={`status ${job.status}`}>
+                  {job.status === "running" ? `${job.progress}%` : job.status}
+                </span>
+                {["queued", "running"].includes(job.status) && (
+                  <button
+                    className="secondary compact"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      cancel(job.id);
+                    }}
+                  >
+                    取消
+                  </button>
+                )}
+                {user.role !== "viewer" &&
+                  ["failed", "cancelled"].includes(job.status) && (
+                    <button
+                      className="secondary compact"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        retry(job.id);
+                      }}
+                    >
+                      重试
+                    </button>
+                  )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </Panel>
+      {detail.data && (
+        <div className="detail-stack">
+          <Panel title="运行详情">
+            <div className="metadata-grid">
+              <div>
+                <b>实验</b>
+                <span>{detail.data.config.name}</span>
+              </div>
+              <div>
+                <b>模型</b>
+                <span>{result?.model ?? detail.data.config.model_id}</span>
+              </div>
+              <div>
+                <b>数据集</b>
+                <span>
+                  {result?.dataset ?? detail.data.config.dataset_name}
+                </span>
+              </div>
+              <div>
+                <b>状态</b>
+                <span>
+                  {detail.data.status} · {detail.data.stage}
+                </span>
+              </div>
+            </div>
+            {result && (
+              <div className="metadata-grid">
+                <div>
+                  <b>评估协议</b>
+                  <span>{result.split ?? "—"}</span>
+                </div>
+                <div>
+                  <b>特征</b>
+                  <span>
+                    {result.feature_mode ?? "—"} · {result.feature_count ?? "—"}{" "}
+                    维
+                  </span>
+                </div>
+                <div>
+                  <b>训练 / 测试</b>
+                  <span>
+                    {metrics?.n_train ?? "—"} / {metrics?.n_test ?? "—"}
+                  </span>
+                </div>
+                <div>
+                  <b>最优参数</b>
+                  <span>
+                    {result.best_params
+                      ? JSON.stringify(result.best_params)
+                      : "—"}
+                  </span>
+                </div>
+              </div>
+            )}
+            {detail.data.error && (
+              <Notice tone="error">{detail.data.error}</Notice>
+            )}
+            {metrics && (
+              <>
+                <div className="metric-grid">
+                  <Metric label="Accuracy" value={metrics.accuracy} />
+                  <Metric label="Macro F1" value={metrics.macro_f1} />
+                  <Metric label="Weighted F1" value={metrics.weighted_f1} />
+                  <Metric label="CV Macro F1" value={metrics.cv_macro_f1} />
+                </div>
+                <div className="grid">
+                  <Panel title="混淆矩阵">
+                    <ConfusionMatrix
+                      matrix={metrics.confusion_matrix}
+                      labels={result.classes ?? []}
+                    />
+                  </Panel>
+                  <Panel title="各类别召回率">
+                    <div className="recall-list">
+                      {(metrics.recall ?? []).map(
+                        (value: number, index: number) => (
+                          <div className="recall-row" key={index}>
+                            <span>
+                              {result.classes?.[index] ?? `类别 ${index + 1}`}
+                            </span>
+                            <div className="bar">
+                              <i
+                                style={{
+                                  width: `${Math.max(0, Math.min(1, value)) * 100}%`,
+                                }}
+                              />
+                            </div>
+                            <b>{(value * 100).toFixed(1)}%</b>
+                          </div>
+                        ),
+                      )}
+                    </div>
+                  </Panel>
+                </div>
+                {result.history?.length > 0 && (
+                  <Panel title="训练过程">
+                    <div className="list">
+                      {result.history.map((item: any) => (
+                        <div className="row" key={item.epoch}>
+                          <span>Epoch {item.epoch}</span>
+                          <small>
+                            loss {Number(item.train_loss).toFixed(4)} · test F1{" "}
+                            {Number(item.test_macro_f1).toFixed(4)}
+                          </small>
+                        </div>
+                      ))}
+                    </div>
+                  </Panel>
+                )}
+                {user.role !== "viewer" &&
+                  (registeredModel ? (
+                    <button className="secondary" onClick={unregister}>
+                      <XCircle size={16} /> 注销已注册模型
+                    </button>
+                  ) : (
+                    <button className="secondary" onClick={register}>
+                      <CheckCircle2 size={16} /> 注册此模型
+                    </button>
+                  ))}
+                {registerMessage && (
+                  <Notice
+                    tone={
+                      registerMessage.includes("失败") ||
+                      registerMessage.includes("已经") ||
+                      registerMessage.includes("无法")
+                        ? "error"
+                        : "success"
+                    }
+                  >
+                    {registerMessage}
+                  </Notice>
+                )}
+              </>
+            )}
+          </Panel>
+        </div>
+      )}
+    </section>
+  );
+}
+function Metric({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="metric">
+      <span>{label}</span>
+      <strong>
+        {typeof value === "number" ? `${(value * 100).toFixed(1)}%` : "-"}
+      </strong>
+    </div>
+  );
+}
+function ConfusionMatrix({
+  matrix,
+  labels,
+}: {
+  matrix: number[][];
+  labels: string[];
+}) {
+  return (
+    <div
+      className="matrix"
+      style={{ ["--cols" as string]: matrix[0]?.length ?? 1 }}
+    >
+      {matrix.map((row, i) => (
+        <div className="matrix-row" key={i}>
+          <span className="matrix-cell label">{labels[i] ?? i}</span>
+          {row.map((value, j) => (
+            <span className={`matrix-cell ${value ? "hot" : ""}`} key={j}>
+              {value}
+            </span>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Models() {
+  const navigate = useNavigate();
+  const user = JSON.parse(
+    localStorage.getItem("gearsense_user") ?? "null",
+  ) as User | null;
+  const data = useQuery({
+    queryKey: ["models"],
+    queryFn: () => request<Model[]>("/api/v1/models"),
+  });
+  async function activate(id: string) {
+    await request(`/api/v1/models/${id}/activate`, { method: "POST" });
+    data.refetch();
+  }
+  return (
+    <section className="page">
+      <div className="heading">
+        <div>
+          <span className="eyebrow">MODEL REGISTRY</span>
+          <h2>模型注册表</h2>
+        </div>
+      </div>
+      <Panel title="已注册模型">
+        <div className="list">
+          {data.data?.map((model) => (
+            <div className="row" key={model.id}>
+              <div>
+                <b>
+                  {model.name} v{model.version}
+                </b>
+                <small>{model.metadata?.dataset ?? model.artifact_uri}</small>
+              </div>
+              {user?.role !== "viewer" && (
+                <div className="row-actions">
+                  <button
+                    className={
+                      model.is_active ? "status completed" : "secondary compact"
+                    }
+                    onClick={() => activate(model.id)}
+                  >
+                    {model.is_active ? "active" : "启用"}
+                  </button>
+                  <button
+                    className="secondary compact"
+                    onClick={() =>
+                      navigate(`/jobs?job=${encodeURIComponent(model.job_id)}`)
+                    }
+                  >
+                    <ExternalLink size={14} /> 训练详情
+                  </button>
+                </div>
+              )}
+              {user?.role === "viewer" && (
+                <button
+                  className="secondary compact"
+                  onClick={() =>
+                    navigate(`/jobs?job=${encodeURIComponent(model.job_id)}`)
+                  }
+                >
+                  <ExternalLink size={14} /> 训练详情
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      </Panel>
+    </section>
+  );
+}
+function Predict() {
+  const models = useQuery({
+    queryKey: ["models"],
+    queryFn: () => request<Model[]>("/api/v1/models"),
+  });
+  const [model, setModel] = useState("");
+  const [input, setInput] = useState("");
+  const [result, setResult] = useState("");
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    try {
+      setResult(
+        JSON.stringify(
+          await request("/api/v1/predictions", {
+            method: "POST",
+            body: JSON.stringify({
+              model_id: model,
+              values: JSON.parse(input),
+            }),
+          }),
+          null,
+          2,
+        ),
+      );
+    } catch (err) {
+      setResult(err instanceof Error ? err.message : "推理失败");
+    }
+  }
+  return (
+    <section className="page">
+      <div className="heading">
+        <div>
+          <span className="eyebrow">ONLINE PREDICTION</span>
+          <h2>在线预测</h2>
+        </div>
+      </div>
+      <div className="grid">
+        <Panel title="输入信号">
+          <form className="form" onSubmit={submit}>
+            <label>
+              模型
+              <select
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+                required
+              >
+                <option value="">请选择</option>
+                {models.data?.map((item) => (
+                  <option value={item.id} key={item.id}>
+                    {item.name} v{item.version}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              信号矩阵 JSON
+              <textarea
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                rows={10}
+                placeholder="[[0,0,0,0,0,0,0,0], ...]"
+                required
+              />
+            </label>
+            <button className="primary">
+              运行预测 <Play size={16} />
+            </button>
+          </form>
+        </Panel>
+        <Panel title="预测结果">
+          <pre className="result">{result || "结果将在这里显示。"}</pre>
+        </Panel>
+      </div>
+    </section>
+  );
+}
+
+function Profile({ user }: { user: User }) {
+  return (
+    <section className="page">
+      <div className="heading">
+        <div>
+          <span className="eyebrow">ACCOUNT</span>
+          <h2>账户信息</h2>
+          <p>当前登录账户和权限范围。</p>
+        </div>
+      </div>
+      <Panel title="当前账户">
+        <div className="metadata-grid">
+          <div>
+            <b>用户名</b>
+            <span>{user.username}</span>
+          </div>
+          <div>
+            <b>角色</b>
+            <span>{user.role}</span>
+          </div>
+          <div>
+            <b>状态</b>
+            <span>{user.is_active ? "active" : "disabled"}</span>
+          </div>
+          <div>
+            <b>账户创建</b>
+            <span>
+              {user.created_at
+                ? new Date(user.created_at).toLocaleString()
+                : "—"}
+            </span>
+          </div>
+        </div>
+        <Notice>
+          权限由管理员分配。数据、任务、模型和预测记录会按账户权限隔离。
+        </Notice>
+      </Panel>
+    </section>
+  );
+}
+
+function Admin() {
+  const users = useQuery({
+    queryKey: ["users"],
+    queryFn: () => request<User[]>("/api/v1/users"),
+  });
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [role, setRole] = useState("researcher");
+  const [message, setMessage] = useState("");
+  async function create(e: FormEvent) {
+    e.preventDefault();
+    try {
+      await request("/api/v1/users", {
+        method: "POST",
+        body: JSON.stringify({ username, password, role }),
+      });
+      setUsername("");
+      setPassword("");
+      setMessage("用户已创建");
+      users.refetch();
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "创建失败");
+    }
+  }
+  async function toggle(item: User) {
+    await request(`/api/v1/users/${item.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ is_active: !item.is_active }),
+    });
+    users.refetch();
+  }
+  async function changeRole(item: User, nextRole: string) {
+    await request(`/api/v1/users/${item.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ role: nextRole }),
+    });
+    users.refetch();
+  }
+  return (
+    <section className="page">
+      <div className="heading">
+        <div>
+          <span className="eyebrow">ADMINISTRATION</span>
+          <h2>用户与运行管理</h2>
+          <p>管理员可以创建账户、调整角色和停用账户。</p>
+        </div>
+      </div>
+      <div className="grid">
+        <Panel title="创建用户">
+          <form className="form" onSubmit={create}>
+            <label>
+              用户名
+              <input
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                required
+                minLength={3}
+              />
+            </label>
+            <label>
+              初始密码
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                minLength={8}
+              />
+            </label>
+            <label>
+              角色
+              <select value={role} onChange={(e) => setRole(e.target.value)}>
+                <option value="researcher">researcher</option>
+                <option value="viewer">viewer</option>
+                <option value="admin">admin</option>
+              </select>
+            </label>
+            <button className="primary">
+              <Plus size={16} />
+              创建账户
+            </button>
+            {message && (
+              <Notice tone={message.includes("失败") ? "error" : "success"}>
+                {message}
+              </Notice>
+            )}
+          </form>
+        </Panel>
+        <Panel title="账户列表">
+          <div className="list">
+            {users.data?.map((item) => (
+              <div className="row" key={item.id}>
+                <div>
+                  <b>{item.username}</b>
+                  <small>{item.is_active ? "active" : "disabled"}</small>
+                </div>
+                <div className="row-actions">
+                  <select
+                    className="compact"
+                    value={item.role}
+                    onChange={(event) => changeRole(item, event.target.value)}
+                  >
+                    <option value="researcher">researcher</option>
+                    <option value="viewer">viewer</option>
+                    <option value="admin">admin</option>
+                  </select>
+                  <button
+                    className={
+                      item.is_active ? "secondary compact" : "status completed"
+                    }
+                    onClick={() => toggle(item)}
+                  >
+                    {item.is_active ? (
+                      <>
+                        <XCircle size={14} />
+                        停用
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 size={14} />
+                        启用
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Panel>
+      </div>
+    </section>
+  );
+}
+
+export default App;

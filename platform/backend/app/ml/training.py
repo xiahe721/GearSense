@@ -1,0 +1,240 @@
+from __future__ import annotations
+
+import csv
+import random
+import threading
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import unquote, urlparse
+
+import numpy as np
+
+from app.config import settings
+from app.ml.features import CLASS_CN, DATASETS, SUB_LABEL, COND_LABEL, build_feature_names, seg_features
+from app.ml.features_ext import feature_names as rich_feature_names, window_features
+
+CHANNELS = ["Ch1 电机振动", "Ch2 行星齿轮箱 x", "Ch3 行星齿轮箱 y", "Ch4 行星齿轮箱 z", "Ch5 电机扭矩", "Ch6 减速器 x", "Ch7 减速器 y", "Ch8 减速器 z"]
+MODEL_DEFS = [
+    {"id": "random_forest", "name": "随机森林", "kind": "ml"},
+    {"id": "svm_rbf", "name": "SVM (RBF)", "kind": "ml"},
+    {"id": "knn", "name": "KNN", "kind": "ml"},
+    {"id": "logistic", "name": "逻辑回归", "kind": "ml"},
+    {"id": "histgb", "name": "梯度提升 (HistGB)", "kind": "ml"},
+    {"id": "cnn_wavelet", "name": "小波 CWT + CNN", "kind": "cnn"},
+]
+FEATURE_MODES = [
+    {"id": "compact", "name": "实验选择特征（17 维）", "groups": ["channel_std", "impulse", "spectrum"]},
+    {"id": "rich", "name": "完整手工特征（202 维）", "groups": ["time", "frequency", "envelope"]},
+]
+
+def dataset_root() -> Path:
+    path = settings.data_root / "datasets" / "dataset_clean"
+    if not path.is_dir():
+        raise FileNotFoundError(f"legacy dataset not found at {path}")
+    return path
+
+def legacy_dataset(dataset_id: str):
+    definitions = {tag.lower(): (subset, cond, tag) for tag, subset, cond in DATASETS}
+    subset, cond, tag = definitions[dataset_id.lower()]
+    with (dataset_root() / "segments.csv").open(encoding="utf-8") as handle:
+        rows = [row for row in csv.DictReader(handle) if row["subset"] == subset and row["cond"] == cond]
+    return {"id": dataset_id.lower(), "tag": tag, "subset": subset, "cond": cond, "name": f"{SUB_LABEL[subset]} · {COND_LABEL[cond].split(' (')[0]}"}, rows
+
+def dataset_for_config(config: dict[str, Any]):
+    source_uri = config.get("dataset_path")
+    if not source_uri:
+        definition, rows = legacy_dataset(config["dataset_id"])
+        return definition, rows, dataset_root()
+    root = Path(unquote(urlparse(source_uri).path)) if str(source_uri).startswith("file:") else Path(source_uri)
+    segments = root / "segments.csv"
+    if not segments.exists():
+        raise FileNotFoundError(f"dataset manifest not found at {segments}")
+    with segments.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    if not rows:
+        raise ValueError("数据集 segments.csv 为空")
+    labels = {row.get("cls", "unknown"): row.get("cls_cn") or row.get("cls", "unknown") for row in rows}
+    definition = {"id": config["dataset_id"], "tag": config["dataset_id"], "name": config.get("dataset_name") or config["dataset_id"], "subset": rows[0].get("subset", "custom"), "cond": rows[0].get("cond", "custom"), "class_labels": labels}
+    return definition, rows, root
+
+def split_rows(rows, strategy: str = "file_temporal", seed: int = 0):
+    grouped: dict[str, list] = {}
+    for row in rows:
+        grouped.setdefault(row["file"], []).append(row)
+    if strategy == "random_grouped":
+        files = sorted(grouped)
+        if len(files) < 2:
+            raise ValueError("按文件分组随机切分至少需要两个信号文件")
+        random.Random(seed).shuffle(files)
+        test_count = max(1, round(len(files) * 0.3))
+        test_files = set(files[:test_count])
+        output = []
+        for filename, values in grouped.items():
+            split = "test" if filename in test_files else "train"
+            for pos, row in enumerate(sorted(values, key=lambda item: int(item["start"]))):
+                output.append({**row, "split": split, "cv_fold": pos % 5 if split == "train" else -1})
+        return output
+    if strategy != "file_temporal":
+        raise ValueError(f"不支持的切分策略: {strategy}")
+    output = []
+    for filename, values in sorted(grouped.items()):
+        ordered = sorted(values, key=lambda item: int(item["start"]))
+        train = int(len(ordered) * 0.6)
+        gap = max(int(len(ordered) * 0.1), 2)
+        for pos, row in enumerate(ordered):
+            split = "train" if pos < train else "gap" if pos < train + gap else "test"
+            output.append({**row, "split": split, "cv_fold": min(int(pos * 5 / max(train, 1)), 4) if split == "train" else -1})
+    return output
+
+
+def preprocess_segment(segment: np.ndarray, mode: str = "dataset_default") -> np.ndarray:
+    """Apply the preprocessing choices exposed by the workflow builder."""
+    if mode == "dataset_default":
+        return segment
+    values = np.asarray(segment, dtype=np.float32)
+    if mode == "detrend_zscore":
+        t = np.linspace(-1.0, 1.0, values.shape[0], dtype=np.float32)[:, None]
+        centered_t = t - t.mean(axis=0)
+        centered_x = values - values.mean(axis=0, keepdims=True)
+        slope = (centered_t * centered_x).sum(axis=0, keepdims=True) / max((centered_t * centered_t).sum(), 1e-8)
+        values = centered_x - centered_t * slope
+    elif mode != "zscore":
+        raise ValueError(f"不支持的预处理方式: {mode}")
+    mean = values.mean(axis=0, keepdims=True)
+    std = values.std(axis=0, keepdims=True)
+    return (values - mean) / np.where(std > 1e-6, std, 1.0)
+
+def select_features(matrix, names, mode, groups, channels):
+    if mode == "compact":
+        indices = []
+        if "channel_std" in groups: indices += list(range(0, 8))
+        if "impulse" in groups: indices += list(range(8, 12))
+        if "spectrum" in groups: indices += list(range(12, 17))
+        return matrix[:, indices], [names[i] for i in indices]
+    prefixes = {"time": ("mean_", "std_", "rms_", "skew_", "kurtosis_", "peak_", "p2p_", "crest_", "impulse_", "clearance_", "shape_", "zcr_", "entropy_"), "frequency": ("dom_freq_", "spec_centroid_", "spec_spread_", "spec_entropy_", "band_"), "envelope": ("env_",)}
+    short = ["Ch1电机", "Ch2行星x", "Ch3行星y", "Ch4行星z", "Ch5扭矩", "Ch6减速x", "Ch7减速y", "Ch8减速z"]
+    wanted = {short[i] for i in channels} if channels else set(short)
+    indices = [i for i, name in enumerate(names) if any(name.startswith(prefix) for group in groups for prefix in prefixes.get(group, ())) and any(name.endswith(channel) for channel in wanted)]
+    return matrix[:, indices], [names[i] for i in indices]
+
+def train_ml(config: dict[str, Any], artifact_dir: Path, progress: Callable[[int, str], None], cancel: threading.Event) -> dict:
+    from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, recall_score
+    from sklearn.model_selection import GridSearchCV, PredefinedSplit
+    from sklearn.neighbors import KNeighborsClassifier
+    from sklearn.pipeline import Pipeline
+    from sklearn.preprocessing import StandardScaler
+    from sklearn.svm import SVC
+    import joblib
+
+    definition, raw_rows, root = dataset_for_config(config)
+    rows = split_rows(raw_rows, config.get("split_strategy", "file_temporal"), int(config.get("seed", 0)))
+    mode = config.get("feature_mode", "compact")
+    names = build_feature_names() if mode == "compact" else rich_feature_names()
+    preprocessing = config.get("preprocessing", "dataset_default")
+    cache_key = config.get("dataset_version_id", definition["id"])
+    cache = settings.data_root / "cache" / f"{cache_key}_{mode}_{preprocessing}.npy"
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    if cache.exists() and np.load(cache, mmap_mode="r").shape[0] == len(rows):
+        matrix = np.load(cache)
+        progress(25, "读取特征缓存")
+    else:
+        matrix = np.zeros((len(rows), len(names)), dtype=np.float32)
+        grouped: dict[str, list] = {}
+        for index, row in enumerate(rows): grouped.setdefault(row["file"], []).append((index, row))
+        for number, (filename, values) in enumerate(sorted(grouped.items()), 1):
+            if cancel.is_set(): raise RuntimeError("任务已取消")
+            signal_name = filename if str(filename).endswith(".npy") else f"{filename}.npy"
+            signal_path = root / "signals" / signal_name
+            if not signal_path.exists(): signal_path = root / signal_name
+            signal = np.load(signal_path, mmap_mode="r")
+            for index, row in values:
+                segment = preprocess_segment(np.asarray(signal[int(row["start"]): int(row["start"]) + int(row["length"])]), preprocessing)
+                matrix[index] = seg_features(segment) if mode == "compact" else window_features(segment)
+            progress(8 + int(17 * number / max(len(grouped), 1)), f"构造{mode}特征")
+        np.save(cache, matrix)
+    labels = sorted({row["cls"] for row in rows})
+    y = np.array([labels.index(row["cls"]) for row in rows])
+    matrix, names = select_features(matrix, names, mode, config.get("feature_groups", []), config.get("channels", []))
+    if matrix.shape[1] == 0:
+        raise ValueError("当前特征组合没有选中任何特征")
+    train = np.array([i for i, row in enumerate(rows) if row["split"] == "train"])
+    test = np.array([i for i, row in enumerate(rows) if row["split"] == "test"])
+    if len(train) == 0 or len(test) == 0:
+        raise ValueError("切分后缺少训练集或测试集")
+    if len({rows[i]["cls"] for i in train}) < 2:
+        raise ValueError("训练集至少需要两个类别")
+    models = {
+        "random_forest": (Pipeline([("clf", RandomForestClassifier(n_estimators=220, random_state=0, n_jobs=1))]), {"clf__max_features": ["sqrt"]}),
+        "svm_rbf": (Pipeline([("sc", StandardScaler()), ("clf", SVC(kernel="rbf"))]), {"clf__C": [1]}),
+        "knn": (Pipeline([("sc", StandardScaler()), ("clf", KNeighborsClassifier())]), {"clf__n_neighbors": [3]}),
+        "logistic": (Pipeline([("sc", StandardScaler()), ("clf", LogisticRegression(max_iter=1500))]), {"clf__C": [0.1]}),
+        "histgb": (HistGradientBoostingClassifier(random_state=0), {"learning_rate": [0.1]}),
+    }
+    estimator, grid = models[config.get("model_id", "random_forest")]
+    progress(45, "超参数搜索")
+    search = GridSearchCV(estimator, grid, cv=PredefinedSplit(np.array([rows[i]["cv_fold"] for i in train])), scoring="f1_macro", n_jobs=-1)
+    search.fit(matrix[train], y[train])
+    if cancel.is_set(): raise RuntimeError("任务已取消")
+    pred = search.best_estimator_.predict(matrix[test])
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    artifact = artifact_dir / "model.joblib"
+    joblib.dump(search.best_estimator_, artifact)
+    cm = confusion_matrix(y[test], pred, labels=np.arange(len(labels)))
+    progress(100, "已完成")
+    class_labels = definition.get("class_labels", CLASS_CN.get(definition.get("subset", ""), {}))
+    model_name = next((item["name"] for item in MODEL_DEFS if item["id"] == config.get("model_id")), config.get("model_id"))
+    split_description = "文件内按时间 60% 训练 / 10% 空隙 / 30% 测试；训练部分内 5 折" if config.get("split_strategy", "file_temporal") == "file_temporal" else "按文件分组随机切分；训练部分内 5 折"
+    return {"route": "传统机器学习", "model": model_name, "model_id": config.get("model_id"), "dataset": definition["name"], "dataset_id": config.get("dataset_id"), "feature_mode": mode, "feature_groups": config.get("feature_groups", []), "feature_count": int(matrix.shape[1]), "feature_names": names[:40], "classes": [class_labels.get(label, label) for label in labels], "best_params": search.best_params_, "split": split_description, "metrics": {"accuracy": float(accuracy_score(y[test], pred)), "macro_f1": float(f1_score(y[test], pred, average="macro", zero_division=0)), "weighted_f1": float(f1_score(y[test], pred, average="weighted", zero_division=0)), "recall": [float(value) for value in recall_score(y[test], pred, labels=np.arange(len(labels)), average=None, zero_division=0)], "confusion_matrix": cm.tolist(), "cv_macro_f1": float(search.best_score_), "n_train": int(len(train)), "n_test": int(len(test))}, "artifact_uri": str(artifact.resolve())}
+
+def train_cnn(config: dict[str, Any], artifact_dir: Path, progress: Callable[[int, str], None], cancel: threading.Event) -> dict:
+    from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, recall_score
+    import torch
+    from app.ml import wavelet
+    definition, raw_rows, root = dataset_for_config(config)
+    rows = split_rows(raw_rows, config.get("split_strategy", "file_temporal"), int(config.get("seed", 0)))
+    labels = sorted({row["cls"] for row in rows})
+    selected = []
+    for label in labels:
+        for split in ("train", "test"):
+            candidates = [i for i, row in enumerate(rows) if row["cls"] == label and row["split"] == split]
+            quota = max(1, min(len(candidates), int(config.get("sample_limit", 1200)) // max(2 * len(labels), 1)))
+            selected.extend(candidates[:quota])
+    selected = sorted(set(selected))
+    if not selected or len(labels) < 2: raise ValueError("CNN 训练至少需要两个类别和可用样本")
+    channels = config.get("channels") or [5, 6, 7]
+    raw = np.zeros((len(selected), int(rows[0]["length"]), 8), dtype=np.float32)
+    y = np.zeros(len(selected), dtype=np.int64)
+    for pos, index in enumerate(selected):
+        row = rows[index]; filename = row["file"] if str(row["file"]).endswith(".npy") else f"{row['file']}.npy"
+        signal_path = root / "signals" / filename
+        if not signal_path.exists(): signal_path = root / filename
+        signal = np.load(signal_path, mmap_mode="r")
+        raw[pos] = preprocess_segment(signal[int(row["start"]):int(row["start"]) + int(row["length"])], config.get("preprocessing", "dataset_default"))
+        y[pos] = labels.index(row["cls"])
+    progress(28, "生成 CWT 尺度图")
+    scales, _ = wavelet.make_scales()
+    S = np.zeros((len(raw), len(channels), wavelet.N_SCALES, wavelet.T_BINS), dtype=np.float32)
+    for i, segment in enumerate(raw):
+        if cancel.is_set(): raise RuntimeError("任务已取消")
+        for j, channel in enumerate(channels): S[i, j] = wavelet.scalogram(segment[:, channel].astype(np.float64), scales)
+        if i % max(1, len(raw) // 8) == 0: progress(28 + int(28 * i / max(len(raw), 1)), f"生成尺度图 {i + 1}/{len(raw)}")
+    train_idx = np.array([i for i, index in enumerate(selected) if rows[index]["split"] == "train"], dtype=int)
+    test_idx = np.array([i for i, index in enumerate(selected) if rows[index]["split"] == "test"], dtype=int)
+    if len(train_idx) == 0 or len(test_idx) == 0: raise ValueError("时间切分后缺少训练集或测试集")
+    mu = S[train_idx].mean(axis=(0, 2, 3), keepdims=True); sd = S[train_idx].std(axis=(0, 2, 3), keepdims=True); sd = np.where(sd > 1e-6, sd, 1.0); S = (S - mu) / sd
+    torch.manual_seed(int(config.get("seed", 0)))
+    model = wavelet.SmallCNN(len(channels), len(labels)).to(wavelet.DEVICE)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-4)
+    loader = wavelet.make_loader(S, y, train_idx, int(config.get("batch_size", 64)), True, int(config.get("seed", 0)))
+    history = []
+    for epoch in range(1, int(config.get("epochs", 8)) + 1):
+        model.train(); total = 0.0
+        for xb, yb in loader:
+            xb, yb = xb.to(wavelet.DEVICE), yb.to(wavelet.DEVICE); optimizer.zero_grad(); loss = torch.nn.functional.cross_entropy(model(xb), yb, label_smoothing=0.05); loss.backward(); optimizer.step(); total += float(loss.item()) * xb.size(0)
+        pred_epoch = wavelet.predict(model, S, test_idx); score = float(f1_score(y[test_idx], pred_epoch, average="macro", zero_division=0)); history.append({"epoch": epoch, "train_loss": total / max(len(train_idx), 1), "test_macro_f1": score}); progress(58 + int(34 * epoch / max(int(config.get("epochs", 8)), 1)), f"CNN 训练 {epoch}/{config.get('epochs', 8)}")
+    pred = wavelet.predict(model, S, test_idx); cm = confusion_matrix(y[test_idx], pred, labels=np.arange(len(labels))); artifact_dir.mkdir(parents=True, exist_ok=True); artifact = artifact_dir / "model.pt"; torch.save({"state_dict": model.state_dict(), "channels": channels, "classes": labels, "mean": mu, "std": sd}, artifact)
+    class_labels = definition.get("class_labels", CLASS_CN.get(definition.get("subset", ""), {}))
+    split_description = "文件内按时间 60% 训练 / 10% 空隙 / 30% 测试；分层采样" if config.get("split_strategy", "file_temporal") == "file_temporal" else "按文件分组随机切分；分层采样"
+    return {"route": "小波 CWT + CNN", "model": "小波 CWT + CNN", "model_id": "cnn_wavelet", "dataset": definition["name"], "dataset_id": config.get("dataset_id"), "feature_mode": "wavelet", "feature_groups": ["CWT 15–2000 Hz"], "feature_count": len(channels), "channels": channels, "classes": [class_labels.get(label, label) for label in labels], "history": history, "split": split_description, "metrics": {"accuracy": float(accuracy_score(y[test_idx], pred)), "macro_f1": float(f1_score(y[test_idx], pred, average="macro", zero_division=0)), "weighted_f1": float(f1_score(y[test_idx], pred, average="weighted", zero_division=0)), "recall": [float(value) for value in recall_score(y[test_idx], pred, labels=np.arange(len(labels)), average=None, zero_division=0)], "confusion_matrix": cm.tolist(), "n_train": int(len(train_idx)), "n_test": int(len(test_idx))}, "artifact_uri": str(artifact.resolve())}

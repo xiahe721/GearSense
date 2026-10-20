@@ -1,0 +1,54 @@
+services:
+  api:
+    build: {context: .., dockerfile: infra/Dockerfile.backend}
+    environment:
+      A6_ENV: production
+      A6_DATA_ROOT: /srv/a6-data
+      A6_DATABASE_URL: postgresql+psycopg://gearsense:${POSTGRES_PASSWORD:-gearsense}@postgres:5432/gearsense
+      A6_REDIS_URL: redis://redis:6379/0
+      A6_OBJECT_STORAGE_URL: http://minio:9000
+      A6_OBJECT_STORAGE_BUCKET: gearsense
+      A6_OBJECT_STORAGE_ACCESS_KEY: ${MINIO_ROOT_USER:-gearsense}
+      A6_OBJECT_STORAGE_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-gearsense-secret}
+      A6_SECRET_KEY: ${A6_SECRET_KEY:-replace-me}
+      A6_BOOTSTRAP_ADMIN_PASSWORD: ${A6_BOOTSTRAP_ADMIN_PASSWORD:-replace-me}
+    volumes: ["${A6_DATA_ROOT:-/srv/a6-data}:/srv/a6-data"]
+    depends_on: [postgres, redis]
+  worker:
+    build: {context: .., dockerfile: infra/Dockerfile.backend}
+    command: ["uv", "run", "python", "/workspace/platform/worker/worker_entrypoint.py"]
+    environment:
+      A6_DATA_ROOT: /srv/a6-data
+      A6_DATABASE_URL: postgresql+psycopg://gearsense:${POSTGRES_PASSWORD:-gearsense}@postgres:5432/gearsense
+      A6_REDIS_URL: redis://redis:6379/0
+      A6_OBJECT_STORAGE_URL: http://minio:9000
+      A6_OBJECT_STORAGE_BUCKET: gearsense
+      A6_OBJECT_STORAGE_ACCESS_KEY: ${MINIO_ROOT_USER:-gearsense}
+      A6_OBJECT_STORAGE_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-gearsense-secret}
+      A6_SECRET_KEY: ${A6_SECRET_KEY:-replace-me}
+    volumes: ["${A6_DATA_ROOT:-/srv/a6-data}:/srv/a6-data"]
+    depends_on: [postgres, redis]
+  frontend:
+    build: {context: .., dockerfile: infra/Dockerfile.frontend}
+    ports: ["8080:80"]
+    depends_on: [api]
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: gearsense
+      POSTGRES_USER: gearsense
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gearsense}
+    volumes: ["postgres-data:/var/lib/postgresql/data"]
+  redis:
+    image: redis:7-alpine
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-gearsense}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-gearsense-secret}
+    volumes: ["minio-data:/data"]
+    ports: ["9001:9001"]
+volumes:
+  postgres-data:
+  minio-data:

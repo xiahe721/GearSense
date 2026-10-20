@@ -1,0 +1,33 @@
+from __future__ import annotations
+from typing import Any
+from pydantic import BaseModel, Field
+
+class LoginRequest(BaseModel): username: str; password: str
+class UserView(BaseModel): id: str; username: str; role: str; is_active: bool = True; created_at: Any | None = None
+class LoginResponse(BaseModel): access_token: str; token_type: str = "bearer"; user: UserView
+class UserCreateRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=120)
+    password: str = Field(min_length=8, max_length=200)
+    role: str = "researcher"
+class UserUpdateRequest(BaseModel):
+    role: str | None = None
+    is_active: bool | None = None
+class DatasetImportRequest(BaseModel): dataset_id: str; version: str = "v1"; name: str; path: str; checksum: bool = True
+class WorkflowRequest(BaseModel): name: str = "未命名工作流"; config: dict[str, Any] = Field(default_factory=dict)
+class JobRequest(BaseModel):
+    name: str = "未命名训练"
+    workflow_id: str | None = None
+    dataset_version_id: str
+    model_id: str = "random_forest"
+    feature_mode: str = "compact"
+    feature_groups: list[str] = Field(default_factory=lambda: ["channel_std", "impulse", "spectrum"])
+    channels: list[int] = Field(default_factory=lambda: [5, 6, 7])
+    epochs: int = Field(default=8, ge=1, le=100)
+    sample_limit: int = Field(default=1200, ge=200, le=6000)
+    batch_size: int = Field(default=64, ge=8, le=256)
+    seed: int = 0
+    preprocessing: str = "dataset_default"
+    split_strategy: str = "file_temporal"
+    parameters: dict[str, Any] = Field(default_factory=dict)
+class ModelRegisterRequest(BaseModel): name: str; version: str = "1"; job_id: str; metadata: dict[str, Any] = Field(default_factory=dict)
+class PredictionRequest(BaseModel): model_id: str; values: list[list[float]] = Field(min_length=1)
