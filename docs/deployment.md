@@ -7,7 +7,8 @@ metadata and previews; workers access the large data files directly.
 For local development, keep the data root outside the repository, for example
 `/home/ryan/Projects/a6-data`. The bundled legacy dataset is stored at
 `/home/ryan/Projects/a6-data/datasets/dataset_clean` and is handled through the
-same external dataset root as uploaded or mounted datasets.
+same external dataset root and catalog as uploaded or mounted datasets. No
+dataset directory is required in the repository checkout.
 
 Production startup runs the Alembic migrations under
 `platform/backend/migrations`. To migrate manually before starting services:

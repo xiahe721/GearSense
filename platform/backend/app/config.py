@@ -21,6 +21,11 @@ class Settings:
     admin_username: str
     admin_password: str
 
+    @property
+    def legacy_dataset_path(self) -> Path:
+        """Return the bundled legacy dataset from the external data root."""
+        return self.data_root / "datasets" / "dataset_clean"
+
     @classmethod
     def from_env(cls) -> "Settings":
         root = Path(__file__).resolve().parents[3]

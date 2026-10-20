@@ -28,7 +28,7 @@ FEATURE_MODES = [
 ]
 
 def dataset_root() -> Path:
-    path = settings.data_root / "datasets" / "dataset_clean"
+    path = settings.legacy_dataset_path
     if not path.is_dir():
         raise FileNotFoundError(f"legacy dataset not found at {path}")
     return path

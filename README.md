@@ -4,6 +4,11 @@ GearSense is a rotating-machinery fault diagnosis platform. The deployed web
 application lives under `platform/`. Large datasets and model artifacts are
 external and configured with `A6_DATA_ROOT`.
 
+For this local checkout, set `A6_DATA_ROOT=../a6-data`, which resolves to
+`/home/ryan/Projects/a6-data`. Keep the bundled dataset at
+`/home/ryan/Projects/a6-data/datasets/dataset_clean`; the repository should
+contain application code, documentation, and tests only.
+
 ## Local run
 
 ```bash

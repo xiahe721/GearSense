@@ -144,9 +144,12 @@ def normalize_legacy(db: Session) -> None:
     changed = False
     for item in db.scalars(select(DatasetVersion).where(DatasetVersion.source_type == "legacy_local")).all():
         classes = item.manifest.get("overview", {}).get("classes", item.manifest.get("classes", []))
+        source = settings.legacy_dataset_path.resolve()
+        if item.source_uri != source.as_uri():
+            item.source_uri = source.as_uri()
+            changed = True
         if isinstance(classes, list) and (not classes or isinstance(classes[0], dict)) and all("train" in entry and "test" in entry for entry in classes) and item.manifest.get("overview", {}).get("channel_stats") is not None:
             continue
-        source = Path(item.source_uri.replace("file://", ""))
         try:
             item.manifest = {**item.manifest, **manifest(source, item.dataset_id, item.version, item.name)}
             item.manifest["format"] = "a6_dataset_clean"

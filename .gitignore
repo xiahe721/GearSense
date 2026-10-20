@@ -8,6 +8,7 @@ __pycache__/
 .ipynb_checkpoints/
 data/*
 !data/README.md
+/a6-data/
 .app_cache/
 .app_runs/
 uploads/
@@ -16,6 +17,9 @@ runtime/
 dataset/
 dataset_clean/
 dataset_d2/
+/datasets/
+/cache/
+/logs/
 *.npy
 *.npz
 *.csv

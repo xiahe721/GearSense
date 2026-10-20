@@ -1,24 +1,8 @@
-import { useState } from "react";
+import { createElement, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
-import {
-  Activity,
-  BarChart3,
-  CheckCircle2,
-  Database,
-  FileArchive,
-  LogOut,
-  Play,
-  Plus,
-  Settings2,
-  ShieldCheck,
-  Upload,
-  UserCircle,
-  WandSparkles,
-  XCircle,
-  ExternalLink,
-} from "lucide-react";
+import { BarChart3, Database, Settings2 } from "lucide-react";
 import {
   completeUpload,
   createUpload,
@@ -40,16 +24,31 @@ type Page =
   | "predict"
   | "profile"
   | "admin";
-const nav: Array<[Page, string, typeof BarChart3]> = [
-  ["dashboard", "概览", BarChart3],
-  ["datasets", "数据集", Database],
-  ["workflow", "训练工作流", WandSparkles],
-  ["jobs", "任务与评估", Activity],
-  ["models", "模型注册表", Settings2],
-  ["predict", "在线预测", Play],
-  ["profile", "账户", UserCircle],
-  ["admin", "管理", ShieldCheck],
+const nav: Array<[Page, string, string]> = [
+  ["dashboard", "概览", "dashboard"],
+  ["datasets", "数据集", "storage"],
+  ["workflow", "训练工作流", "auto_awesome"],
+  ["jobs", "任务与评估", "monitor-heart"],
+  ["models", "模型注册表", "model_training"],
+  ["predict", "在线预测", "play_arrow"],
+  ["profile", "账户", "account_circle"],
+  ["admin", "管理", "admin_panel_settings"],
 ];
+function NavIcon({ name }: { name: string }) {
+  const icons: Record<string, ReactNode> = {
+    dashboard: createElement("mdui-icon-dashboard", { slot: "icon" }),
+    storage: createElement("mdui-icon-storage", { slot: "icon" }),
+    auto_awesome: createElement("mdui-icon-auto-awesome", { slot: "icon" }),
+    "monitor-heart": createElement("mdui-icon-monitor-heart", { slot: "icon" }),
+    model_training: createElement("mdui-icon-model-training", { slot: "icon" }),
+    play_arrow: createElement("mdui-icon-play-arrow", { slot: "icon" }),
+    account_circle: createElement("mdui-icon-account-circle", { slot: "icon" }),
+    admin_panel_settings: createElement("mdui-icon-admin-panel-settings", {
+      slot: "icon",
+    }),
+  };
+  return icons[name] ?? null;
+}
 function routeToPage(pathname: string): Page {
   const value = pathname.replace(/^\/+/, "") as Page;
   return nav.some(([id]) => id === value) ? value : "dashboard";
@@ -65,13 +64,13 @@ function Panel({
   action?: ReactNode;
 }) {
   return (
-    <section className="panel">
+    <mdui-card variant="outlined" className="panel">
       <div className="panel-head">
         <h3>{title}</h3>
-        {action ?? <span>GEARSENSE</span>}
+        {action}
       </div>
       {children}
-    </section>
+    </mdui-card>
   );
 }
 function Notice({
@@ -81,7 +80,11 @@ function Notice({
   children: ReactNode;
   tone?: "info" | "error" | "success";
 }) {
-  return <div className={`notice ${tone}`}>{children}</div>;
+  return (
+    <mdui-card variant="filled" className={`notice ${tone}`}>
+      {children}
+    </mdui-card>
+  );
 }
 function Login({ onLogin }: { onLogin: (user: User) => void }) {
   const [username, setUsername] = useState("admin");
@@ -97,37 +100,45 @@ function Login({ onLogin }: { onLogin: (user: User) => void }) {
   }
   return (
     <main className="login">
-      <form className="login-card" onSubmit={submit}>
-        <div className="logo-box">GS</div>
-        <span className="eyebrow">GEARSENSE</span>
+      <mdui-card variant="elevated" className="login-card">
+        <div className="login-mark" aria-hidden="true">
+          {createElement("mdui-icon-analytics")}
+        </div>
         <h1>旋转机械故障诊断平台</h1>
         <p>数据版本、训练任务、评估结果和模型文件统一留存。</p>
-        <label>
-          用户名
-          <input
+        <form className="form" onSubmit={submit}>
+          <mdui-text-field
+            label="用户名"
+            variant="outlined"
             value={username}
-            onChange={(e) => setUsername(e.target.value)}
+            autocomplete="username"
+            onInput={(e) => setUsername((e.target as HTMLInputElement).value)}
           />
-        </label>
-        <label>
-          密码
-          <input
+          <mdui-text-field
+            label="密码"
+            variant="outlined"
             type="password"
+            toggle-password
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            autocomplete="current-password"
+            onInput={(e) => setPassword((e.target as HTMLInputElement).value)}
           />
-        </label>
-        {error && <div className="error">{error}</div>}
-        <button className="primary">
-          登录 <Play size={16} />
-        </button>
-      </form>
+          {error && <div className="error">{error}</div>}
+          <mdui-button type="submit" variant="filled">
+            {createElement("mdui-icon-login", { slot: "icon" })}
+            登录
+          </mdui-button>
+        </form>
+      </mdui-card>
     </main>
   );
 }
 function App() {
   const location = useLocation();
   const navigate = useNavigate();
+  const [drawerOpen, setDrawerOpen] = useState(
+    () => !window.matchMedia("(max-width: 959px)").matches,
+  );
   const [user, setUser] = useState<User | null>(() => {
     const raw = localStorage.getItem("gearsense_user");
     return raw ? JSON.parse(raw) : null;
@@ -139,56 +150,78 @@ function App() {
     (routePage === "workflow" && user.role === "viewer")
       ? "dashboard"
       : routePage;
-  const setPage = (next: Page) =>
+  function setPage(next: Page) {
     navigate(next === "dashboard" ? "/" : `/${next}`);
+    if (window.matchMedia("(max-width: 959px)").matches) {
+      setDrawerOpen(false);
+    }
+  }
   function logout() {
     localStorage.removeItem("gearsense_user");
     localStorage.removeItem("gearsense_token");
     setUser(null);
   }
+  const pageTitle = nav.find(([id]) => id === page)?.[1] ?? "概览";
   return (
-    <div className="shell">
-      <aside>
-        <div className="brand">
-          <div className="logo-box">GS</div>
+    <mdui-layout className="app-layout">
+      <mdui-top-app-bar variant="small" scroll-behavior="elevate">
+        <mdui-button-icon
+          aria-label="打开导航菜单"
+          onClick={() => setDrawerOpen((open) => !open)}
+        >
+          {createElement("mdui-icon-menu")}
+        </mdui-button-icon>
+        <mdui-top-app-bar-title>{pageTitle}</mdui-top-app-bar-title>
+        <div className="app-bar-spacer" />
+        <mdui-avatar label={user.username}>
+          {createElement("mdui-icon-person")}
+        </mdui-avatar>
+        <span className="account">
+          {user.username} · {user.role}
+        </span>
+      </mdui-top-app-bar>
+      <mdui-navigation-drawer
+        open={drawerOpen}
+        close-on-esc
+        close-on-overlay-click
+        className="app-drawer"
+      >
+        <div className="drawer-brand">
+          <mdui-avatar label="GearSense">
+            {createElement("mdui-icon-analytics")}
+          </mdui-avatar>
           <div>
             <b>GearSense</b>
-            <small>DIAGNOSIS PLATFORM</small>
+            <span>旋转机械诊断</span>
           </div>
         </div>
-        <nav>
+        <mdui-divider />
+        <mdui-list>
           {nav
             .filter(
               ([id]) =>
                 (id !== "admin" || user.role === "admin") &&
                 (id !== "workflow" || user.role !== "viewer"),
             )
-            .map(([id, label, Icon]) => (
-              <button
-                className={page === id ? "active" : ""}
+            .map(([id, label, icon]) => (
+              <mdui-list-item
+                active={page === id}
                 onClick={() => setPage(id)}
                 key={id}
               >
-                <Icon size={17} />
+                <NavIcon name={icon} />
                 {label}
-              </button>
+              </mdui-list-item>
             ))}
-        </nav>
-        <button className="logout" onClick={logout}>
-          <LogOut size={16} />
-          退出登录
-        </button>
-      </aside>
-      <main>
-        <header>
-          <div>
-            <span className="eyebrow">A6 / WORKSPACE</span>
-            <h1>{nav.find(([id]) => id === page)?.[1]}</h1>
-          </div>
-          <span className="account">
-            {user.username} · {user.role}
-          </span>
-        </header>
+        </mdui-list>
+        <div className="drawer-footer">
+          <mdui-button variant="text" onClick={logout}>
+            {createElement("mdui-icon-logout", { slot: "icon" })}
+            退出登录
+          </mdui-button>
+        </div>
+      </mdui-navigation-drawer>
+      <mdui-layout-main className="app-main">
         {page === "dashboard" && (
           <Dashboard go={setPage} canTrain={user.role !== "viewer"} />
         )}
@@ -201,8 +234,8 @@ function App() {
         {page === "predict" && <Predict />}
         {page === "profile" && <Profile user={user} />}
         {page === "admin" && <Admin />}
-      </main>
-    </div>
+      </mdui-layout-main>
+    </mdui-layout>
   );
 }
 
@@ -225,14 +258,14 @@ function Dashboard({
     <section className="page">
       <div className="hero">
         <div>
-          <span className="eyebrow">WORKSPACE</span>
           <h2>从数据到诊断结果，一条工作流完成。</h2>
           <p>数据版本、参数、评估指标和模型文件都留在可追溯的任务记录里。</p>
         </div>
         {canTrain && (
-          <button className="primary" onClick={() => go("workflow")}>
-            开始训练 <WandSparkles size={16} />
-          </button>
+          <mdui-button variant="filled" onClick={() => go("workflow")}>
+            {createElement("mdui-icon-auto-awesome", { slot: "icon" })}
+            开始训练
+          </mdui-button>
         )}
       </div>
       <div className="stats">
@@ -308,6 +341,7 @@ function Datasets({ user }: { user: User }) {
   const [version, setVersion] = useState("v1");
   const [path, setPath] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState("");
   const detail = useQuery({
     queryKey: ["dataset", selected],
@@ -354,7 +388,6 @@ function Datasets({ user }: { user: User }) {
     <section className="page">
       <div className="heading">
         <div>
-          <span className="eyebrow">DATA CATALOG</span>
           <h2>数据集目录</h2>
           <p>版本不可变，ZIP 上传需包含 segments.csv 和 signals/。</p>
         </div>
@@ -363,7 +396,8 @@ function Datasets({ user }: { user: User }) {
         <Panel title="已登记版本">
           <div className="list">
             {data.data?.map((item) => (
-              <button
+              <mdui-button
+                variant="text"
                 className={`row selectable ${selected === item.id ? "selected" : ""}`}
                 key={item.id}
                 onClick={() => setSelected(item.id)}
@@ -375,85 +409,95 @@ function Datasets({ user }: { user: User }) {
                   </small>
                 </div>
                 <span className="status completed">{item.status}</span>
-              </button>
+              </mdui-button>
             ))}
           </div>
         </Panel>
         {user.role !== "viewer" ? (
           <Panel title="添加自定义数据集">
             <div className="segmented">
-              <button
+              <mdui-button
+                variant={mode === "upload" ? "tonal" : "outlined"}
                 className={mode === "upload" ? "active" : ""}
                 onClick={() => setMode("upload")}
               >
-                <Upload size={15} />
+                {createElement("mdui-icon-upload", { slot: "icon" })}
                 浏览器 ZIP 上传
-              </button>
-              <button
+              </mdui-button>
+              <mdui-button
+                variant={mode === "mounted" ? "tonal" : "outlined"}
                 className={mode === "mounted" ? "active" : ""}
                 onClick={() => setMode("mounted")}
               >
-                <Database size={15} />
+                {createElement("mdui-icon-storage", { slot: "icon" })}
                 服务器目录登记
-              </button>
+              </mdui-button>
             </div>
             <form className="form" onSubmit={submit}>
-              <label>
-                显示名称
-                <input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  required
-                />
-              </label>
-              <label>
-                数据集 ID
-                <input
-                  value={datasetId}
-                  onChange={(e) => setDatasetId(e.target.value)}
-                  placeholder="例如 custom-bearing"
-                />
-              </label>
-              <label>
-                版本
-                <input
-                  value={version}
-                  onChange={(e) => setVersion(e.target.value)}
-                  required
-                />
-              </label>
+              <mdui-text-field
+                label="显示名称"
+                variant="outlined"
+                value={name}
+                onInput={(e) => setName((e.target as HTMLInputElement).value)}
+                required
+              />
+              <mdui-text-field
+                label="数据集 ID"
+                variant="outlined"
+                value={datasetId}
+                onInput={(e) =>
+                  setDatasetId((e.target as HTMLInputElement).value)
+                }
+                placeholder="例如 custom-bearing"
+              />
+              <mdui-text-field
+                label="版本"
+                variant="outlined"
+                value={version}
+                onInput={(e) =>
+                  setVersion((e.target as HTMLInputElement).value)
+                }
+                required
+              />
               {mode === "upload" ? (
-                <label>
-                  ZIP 文件
+                <div className="file-picker">
                   <input
+                    ref={fileInput}
+                    className="file-input"
                     type="file"
                     accept=".zip"
                     onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-                    required
                   />
+                  <mdui-button
+                    variant="outlined"
+                    type="button"
+                    onClick={() => fileInput.current?.click()}
+                  >
+                    {createElement("mdui-icon-folder-open", { slot: "icon" })}
+                    {file?.name ?? "选择 ZIP 文件"}
+                  </mdui-button>
                   <small>
-                    <FileArchive size={14} /> 包含 segments.csv、signals/*.npy
+                    {createElement("mdui-icon-archive", { slot: "icon" })}
+                    包含 segments.csv、signals/*.npy
                   </small>
-                </label>
+                </div>
               ) : (
-                <label>
-                  服务器路径
-                  <input
-                    value={path}
-                    onChange={(e) => setPath(e.target.value)}
-                    placeholder="/srv/a6-data/imports/example"
-                    required
-                  />
-                </label>
+                <mdui-text-field
+                  label="服务器路径"
+                  variant="outlined"
+                  value={path}
+                  onInput={(e) => setPath((e.target as HTMLInputElement).value)}
+                  placeholder="/data/imports/example"
+                  required
+                />
               )}
-              <button className="secondary">
-                {mode === "upload" ? (
-                  <Upload size={16} />
-                ) : (
-                  <Database size={16} />
-                )}{" "}
+              <mdui-button variant="filled" type="submit">
+                {createElement(
+                  mode === "upload" ? "mdui-icon-upload" : "mdui-icon-storage",
+                  { slot: "icon" },
+                )}
                 登记并扫描
-              </button>
+              </mdui-button>
               {message && (
                 <Notice tone={message.includes("失败") ? "error" : "success"}>
                   {message}
@@ -674,7 +718,6 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
     <section className="page">
       <div className="heading">
         <div>
-          <span className="eyebrow">TRAINING WORKFLOW</span>
           <h2>配置一次训练</h2>
           <p>按数据、预处理、特征、模型、提交五步保存可复现配置。</p>
         </div>
@@ -682,8 +725,10 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
       <div className="stepper">
         {["数据版本", "预处理与切分", "特征路线", "模型参数", "提交训练"].map(
           (label, index) => (
-            <button
+            <mdui-button
               key={label}
+              type="button"
+              variant={step === index + 1 ? "tonal" : "outlined"}
               className={
                 step === index + 1 ? "active" : step > index + 1 ? "done" : ""
               }
@@ -691,7 +736,7 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
             >
               <span>{index + 1}</span>
               {label}
-            </button>
+            </mdui-button>
           ),
         )}
       </div>
@@ -699,20 +744,22 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
         <div className="form">
           {step === 1 && (
             <>
-              <label>
-                数据集版本
-                <select
-                  value={dataset}
-                  onChange={(e) => setDataset(e.target.value)}
-                >
-                  <option value="">请选择</option>
-                  {datasets.data?.map((item) => (
-                    <option value={item.id} key={item.id}>
-                      {item.name} · {item.version}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <mdui-select
+                label="数据集版本"
+                variant="outlined"
+                value={dataset}
+                onChange={(e) =>
+                  setDataset((e.target as HTMLInputElement).value)
+                }
+                required
+              >
+                <mdui-menu-item value="">请选择</mdui-menu-item>
+                {datasets.data?.map((item) => (
+                  <mdui-menu-item value={item.id} key={item.id}>
+                    {item.name} · {item.version}
+                  </mdui-menu-item>
+                ))}
+              </mdui-select>
               {selectedDataset && (
                 <div className="dataset-summary">
                   <b>{selectedDataset.name}</b>
@@ -731,50 +778,62 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
           )}
           {step === 2 && (
             <>
-              <label>
-                预处理
-                <select
-                  value={preprocessing}
-                  onChange={(e) => setPreprocessing(e.target.value)}
-                >
-                  <option value="dataset_default">沿用数据集版本配置</option>
-                  <option value="zscore">Z-score 标准化</option>
-                  <option value="detrend_zscore">去趋势 + Z-score</option>
-                </select>
-              </label>
-              <label>
-                切分策略
-                <select
-                  value={splitStrategy}
-                  onChange={(e) => setSplitStrategy(e.target.value)}
-                >
-                  <option value="file_temporal">
-                    文件内时间切分（60/10/30）
-                  </option>
-                  <option value="random_grouped">按文件分组随机切分</option>
-                </select>
-              </label>
+              <mdui-select
+                label="预处理"
+                variant="outlined"
+                value={preprocessing}
+                onChange={(e) =>
+                  setPreprocessing((e.target as HTMLInputElement).value)
+                }
+              >
+                <mdui-menu-item value="dataset_default">
+                  沿用数据集版本配置
+                </mdui-menu-item>
+                <mdui-menu-item value="zscore">Z-score 标准化</mdui-menu-item>
+                <mdui-menu-item value="detrend_zscore">
+                  去趋势 + Z-score
+                </mdui-menu-item>
+              </mdui-select>
+              <mdui-select
+                label="切分策略"
+                variant="outlined"
+                value={splitStrategy}
+                onChange={(e) =>
+                  setSplitStrategy((e.target as HTMLInputElement).value)
+                }
+              >
+                <mdui-menu-item value="file_temporal">
+                  文件内时间切分（60/10/30）
+                </mdui-menu-item>
+                <mdui-menu-item value="random_grouped">
+                  按文件分组随机切分
+                </mdui-menu-item>
+              </mdui-select>
             </>
           )}
           {step === 3 && (
             <>
-              <label>
-                特征路线
-                <select
-                  value={featureMode}
-                  onChange={(e) => {
-                    setFeatureMode(e.target.value);
-                    setGroups(
-                      e.target.value === "compact"
-                        ? ["channel_std", "impulse", "spectrum"]
-                        : ["time", "frequency", "envelope"],
-                    );
-                  }}
-                >
-                  <option value="compact">实验选择特征（17 维）</option>
-                  <option value="rich">完整手工特征（202 维）</option>
-                </select>
-              </label>
+              <mdui-select
+                label="特征路线"
+                variant="outlined"
+                value={featureMode}
+                onChange={(e) => {
+                  const value = (e.target as HTMLInputElement).value;
+                  setFeatureMode(value);
+                  setGroups(
+                    value === "compact"
+                      ? ["channel_std", "impulse", "spectrum"]
+                      : ["time", "frequency", "envelope"],
+                  );
+                }}
+              >
+                <mdui-menu-item value="compact">
+                  实验选择特征（17 维）
+                </mdui-menu-item>
+                <mdui-menu-item value="rich">
+                  完整手工特征（202 维）
+                </mdui-menu-item>
+              </mdui-select>
               <fieldset>
                 <legend>特征组</legend>
                 <div className="check-grid">
@@ -790,14 +849,14 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
                         ["envelope", "包络域"],
                       ]
                   ).map(([id, label]) => (
-                    <label className="check-item" key={id}>
-                      <input
-                        type="checkbox"
-                        checked={groups.includes(id)}
-                        onChange={() => toggle(groups, id, setGroups)}
-                      />
+                    <mdui-checkbox
+                      className="check-item"
+                      key={id}
+                      checked={groups.includes(id)}
+                      onChange={() => toggle(groups, id, setGroups)}
+                    >
                       {label}
-                    </label>
+                    </mdui-checkbox>
                   ))}
                 </div>
               </fieldset>
@@ -814,14 +873,14 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
                     "Ch7 减速器 y",
                     "Ch8 减速器 z",
                   ].map((label, index) => (
-                    <label className="check-item" key={label}>
-                      <input
-                        type="checkbox"
-                        checked={channels.includes(index)}
-                        onChange={() => toggleChannel(index)}
-                      />
+                    <mdui-checkbox
+                      className="check-item"
+                      key={label}
+                      checked={channels.includes(index)}
+                      onChange={() => toggleChannel(index)}
+                    >
                       {label}
-                    </label>
+                    </mdui-checkbox>
                   ))}
                 </div>
               </fieldset>
@@ -829,56 +888,63 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
           )}
           {step === 4 && (
             <>
-              <label>
-                实验名称
-                <input value={name} onChange={(e) => setName(e.target.value)} />
-              </label>
-              <label>
-                模型
-                <select
-                  value={model}
-                  onChange={(e) => setModel(e.target.value)}
-                >
-                  <option value="random_forest">随机森林</option>
-                  <option value="svm_rbf">SVM (RBF)</option>
-                  <option value="logistic">逻辑回归</option>
-                  <option value="knn">KNN</option>
-                  <option value="histgb">梯度提升</option>
-                  <option value="cnn_wavelet">小波 CWT + CNN</option>
-                </select>
-              </label>
+              <mdui-text-field
+                label="实验名称"
+                variant="outlined"
+                value={name}
+                onInput={(e) => setName((e.target as HTMLInputElement).value)}
+                required
+              />
+              <mdui-select
+                label="模型"
+                variant="outlined"
+                value={model}
+                onChange={(e) => setModel((e.target as HTMLInputElement).value)}
+              >
+                <mdui-menu-item value="random_forest">随机森林</mdui-menu-item>
+                <mdui-menu-item value="svm_rbf">SVM (RBF)</mdui-menu-item>
+                <mdui-menu-item value="logistic">逻辑回归</mdui-menu-item>
+                <mdui-menu-item value="knn">KNN</mdui-menu-item>
+                <mdui-menu-item value="histgb">梯度提升</mdui-menu-item>
+                <mdui-menu-item value="cnn_wavelet">
+                  小波 CWT + CNN
+                </mdui-menu-item>
+              </mdui-select>
               <div className="param-row">
-                <label>
-                  Epochs
-                  <input
-                    type="number"
-                    min="1"
-                    max="100"
-                    value={epochs}
-                    onChange={(e) => setEpochs(Number(e.target.value))}
-                  />
-                </label>
-                <label>
-                  样本上限
-                  <input
-                    type="number"
-                    min="200"
-                    max="6000"
-                    value={sampleLimit}
-                    onChange={(e) => setSampleLimit(Number(e.target.value))}
-                  />
-                </label>
-              </div>
-              <label>
-                Batch size
-                <input
+                <mdui-text-field
+                  label="Epochs"
+                  variant="outlined"
                   type="number"
-                  min="8"
-                  max="256"
-                  value={batchSize}
-                  onChange={(e) => setBatchSize(Number(e.target.value))}
+                  min={1}
+                  max={100}
+                  value={String(epochs)}
+                  onInput={(e) =>
+                    setEpochs(Number((e.target as HTMLInputElement).value))
+                  }
                 />
-              </label>
+                <mdui-text-field
+                  label="样本上限"
+                  variant="outlined"
+                  type="number"
+                  min={200}
+                  max={6000}
+                  value={String(sampleLimit)}
+                  onInput={(e) =>
+                    setSampleLimit(Number((e.target as HTMLInputElement).value))
+                  }
+                />
+              </div>
+              <mdui-text-field
+                label="Batch size"
+                variant="outlined"
+                type="number"
+                min={8}
+                max={256}
+                value={String(batchSize)}
+                onInput={(e) =>
+                  setBatchSize(Number((e.target as HTMLInputElement).value))
+                }
+              />
             </>
           )}
           {step === 5 && (
@@ -902,20 +968,23 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
                   {sampleLimit}
                 </span>
               </div>
-              <button className="primary" onClick={submit}>
-                提交训练 <Play size={16} />
-              </button>
+              <mdui-button variant="filled" onClick={submit}>
+                {createElement("mdui-icon-play-arrow", { slot: "icon" })}
+                提交训练
+              </mdui-button>
             </>
           )}
           {step < 5 && (
-            <button className="primary" onClick={() => setStep(step + 1)}>
-              下一步 <WandSparkles size={16} />
-            </button>
+            <mdui-button variant="filled" onClick={() => setStep(step + 1)}>
+              {createElement("mdui-icon-arrow-forward", { slot: "icon" })}
+              下一步
+            </mdui-button>
           )}
           {step > 1 && step < 5 && (
-            <button className="secondary" onClick={() => setStep(step - 1)}>
+            <mdui-button variant="outlined" onClick={() => setStep(step - 1)}>
+              {createElement("mdui-icon-arrow-back", { slot: "icon" })}
               上一步
-            </button>
+            </mdui-button>
           )}
           {message && (
             <Notice tone={message.includes("失败") ? "error" : "success"}>
@@ -1020,7 +1089,6 @@ function Jobs({ user }: { user: User }) {
     <section className="page">
       <div className="heading">
         <div>
-          <span className="eyebrow">RUNS & EVALUATION</span>
           <h2>任务与评估</h2>
           <p>点击任务查看指标、混淆矩阵和模型注册操作。</p>
         </div>
@@ -1047,27 +1115,31 @@ function Jobs({ user }: { user: User }) {
                   {job.status === "running" ? `${job.progress}%` : job.status}
                 </span>
                 {["queued", "running"].includes(job.status) && (
-                  <button
-                    className="secondary compact"
+                  <mdui-button
+                    variant="outlined"
+                    className="compact"
                     onClick={(event) => {
                       event.stopPropagation();
                       cancel(job.id);
                     }}
                   >
+                    {createElement("mdui-icon-cancel", { slot: "icon" })}
                     取消
-                  </button>
+                  </mdui-button>
                 )}
                 {user.role !== "viewer" &&
                   ["failed", "cancelled"].includes(job.status) && (
-                    <button
-                      className="secondary compact"
+                    <mdui-button
+                      variant="outlined"
+                      className="compact"
                       onClick={(event) => {
                         event.stopPropagation();
                         retry(job.id);
                       }}
                     >
+                      {createElement("mdui-icon-refresh", { slot: "icon" })}
                       重试
-                    </button>
+                    </mdui-button>
                   )}
               </div>
             </div>
@@ -1185,13 +1257,17 @@ function Jobs({ user }: { user: User }) {
                 )}
                 {user.role !== "viewer" &&
                   (registeredModel ? (
-                    <button className="secondary" onClick={unregister}>
-                      <XCircle size={16} /> 注销已注册模型
-                    </button>
+                    <mdui-button variant="outlined" onClick={unregister}>
+                      {createElement("mdui-icon-cancel", { slot: "icon" })}
+                      注销已注册模型
+                    </mdui-button>
                   ) : (
-                    <button className="secondary" onClick={register}>
-                      <CheckCircle2 size={16} /> 注册此模型
-                    </button>
+                    <mdui-button variant="outlined" onClick={register}>
+                      {createElement("mdui-icon-check-circle", {
+                        slot: "icon",
+                      })}
+                      注册此模型
+                    </mdui-button>
                   ))}
                 {registerMessage && (
                   <Notice
@@ -1267,7 +1343,6 @@ function Models() {
     <section className="page">
       <div className="heading">
         <div>
-          <span className="eyebrow">MODEL REGISTRY</span>
           <h2>模型注册表</h2>
         </div>
       </div>
@@ -1283,33 +1358,36 @@ function Models() {
               </div>
               {user?.role !== "viewer" && (
                 <div className="row-actions">
-                  <button
-                    className={
-                      model.is_active ? "status completed" : "secondary compact"
-                    }
+                  <mdui-button
+                    variant={model.is_active ? "tonal" : "outlined"}
+                    className={model.is_active ? "status completed" : "compact"}
                     onClick={() => activate(model.id)}
                   >
                     {model.is_active ? "active" : "启用"}
-                  </button>
-                  <button
-                    className="secondary compact"
+                  </mdui-button>
+                  <mdui-button
+                    variant="outlined"
+                    className="compact"
                     onClick={() =>
                       navigate(`/jobs?job=${encodeURIComponent(model.job_id)}`)
                     }
                   >
-                    <ExternalLink size={14} /> 训练详情
-                  </button>
+                    {createElement("mdui-icon-open-in-new", { slot: "icon" })}
+                    训练详情
+                  </mdui-button>
                 </div>
               )}
               {user?.role === "viewer" && (
-                <button
-                  className="secondary compact"
+                <mdui-button
+                  variant="outlined"
+                  className="compact"
                   onClick={() =>
                     navigate(`/jobs?job=${encodeURIComponent(model.job_id)}`)
                   }
                 >
-                  <ExternalLink size={14} /> 训练详情
-                </button>
+                  {createElement("mdui-icon-open-in-new", { slot: "icon" })}
+                  训练详情
+                </mdui-button>
               )}
             </div>
           ))}
@@ -1350,41 +1428,39 @@ function Predict() {
     <section className="page">
       <div className="heading">
         <div>
-          <span className="eyebrow">ONLINE PREDICTION</span>
           <h2>在线预测</h2>
         </div>
       </div>
       <div className="grid">
         <Panel title="输入信号">
           <form className="form" onSubmit={submit}>
-            <label>
-              模型
-              <select
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-                required
-              >
-                <option value="">请选择</option>
-                {models.data?.map((item) => (
-                  <option value={item.id} key={item.id}>
-                    {item.name} v{item.version}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              信号矩阵 JSON
-              <textarea
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                rows={10}
-                placeholder="[[0,0,0,0,0,0,0,0], ...]"
-                required
-              />
-            </label>
-            <button className="primary">
-              运行预测 <Play size={16} />
-            </button>
+            <mdui-select
+              label="模型"
+              variant="outlined"
+              value={model}
+              onChange={(e) => setModel((e.target as HTMLInputElement).value)}
+              required
+            >
+              <mdui-menu-item value="">请选择</mdui-menu-item>
+              {models.data?.map((item) => (
+                <mdui-menu-item value={item.id} key={item.id}>
+                  {item.name} v{item.version}
+                </mdui-menu-item>
+              ))}
+            </mdui-select>
+            <mdui-text-field
+              label="信号矩阵 JSON"
+              variant="outlined"
+              value={input}
+              onInput={(e) => setInput((e.target as HTMLInputElement).value)}
+              rows={10}
+              placeholder="[[0,0,0,0,0,0,0,0], ...]"
+              required
+            />
+            <mdui-button variant="filled" type="submit">
+              {createElement("mdui-icon-play-arrow", { slot: "icon" })}
+              运行预测
+            </mdui-button>
           </form>
         </Panel>
         <Panel title="预测结果">
@@ -1400,7 +1476,6 @@ function Profile({ user }: { user: User }) {
     <section className="page">
       <div className="heading">
         <div>
-          <span className="eyebrow">ACCOUNT</span>
           <h2>账户信息</h2>
           <p>当前登录账户和权限范围。</p>
         </div>
@@ -1478,7 +1553,6 @@ function Admin() {
     <section className="page">
       <div className="heading">
         <div>
-          <span className="eyebrow">ADMINISTRATION</span>
           <h2>用户与运行管理</h2>
           <p>管理员可以创建账户、调整角色和停用账户。</p>
         </div>
@@ -1486,37 +1560,38 @@ function Admin() {
       <div className="grid">
         <Panel title="创建用户">
           <form className="form" onSubmit={create}>
-            <label>
-              用户名
-              <input
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                required
-                minLength={3}
-              />
-            </label>
-            <label>
-              初始密码
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                minLength={8}
-              />
-            </label>
-            <label>
-              角色
-              <select value={role} onChange={(e) => setRole(e.target.value)}>
-                <option value="researcher">researcher</option>
-                <option value="viewer">viewer</option>
-                <option value="admin">admin</option>
-              </select>
-            </label>
-            <button className="primary">
-              <Plus size={16} />
+            <mdui-text-field
+              label="用户名"
+              variant="outlined"
+              value={username}
+              onInput={(e) => setUsername((e.target as HTMLInputElement).value)}
+              required
+              minlength={3}
+            />
+            <mdui-text-field
+              label="初始密码"
+              variant="outlined"
+              type="password"
+              toggle-password
+              value={password}
+              onInput={(e) => setPassword((e.target as HTMLInputElement).value)}
+              required
+              minlength={8}
+            />
+            <mdui-select
+              label="角色"
+              variant="outlined"
+              value={role}
+              onChange={(e) => setRole((e.target as HTMLInputElement).value)}
+            >
+              <mdui-menu-item value="researcher">researcher</mdui-menu-item>
+              <mdui-menu-item value="viewer">viewer</mdui-menu-item>
+              <mdui-menu-item value="admin">admin</mdui-menu-item>
+            </mdui-select>
+            <mdui-button variant="filled" type="submit">
+              {createElement("mdui-icon-add", { slot: "icon" })}
               创建账户
-            </button>
+            </mdui-button>
             {message && (
               <Notice tone={message.includes("失败") ? "error" : "success"}>
                 {message}
@@ -1533,33 +1608,39 @@ function Admin() {
                   <small>{item.is_active ? "active" : "disabled"}</small>
                 </div>
                 <div className="row-actions">
-                  <select
-                    className="compact"
+                  <mdui-select
+                    className="compact role-select"
+                    variant="outlined"
                     value={item.role}
-                    onChange={(event) => changeRole(item, event.target.value)}
-                  >
-                    <option value="researcher">researcher</option>
-                    <option value="viewer">viewer</option>
-                    <option value="admin">admin</option>
-                  </select>
-                  <button
-                    className={
-                      item.is_active ? "secondary compact" : "status completed"
+                    onChange={(event) =>
+                      changeRole(item, (event.target as HTMLInputElement).value)
                     }
+                  >
+                    <mdui-menu-item value="researcher">
+                      researcher
+                    </mdui-menu-item>
+                    <mdui-menu-item value="viewer">viewer</mdui-menu-item>
+                    <mdui-menu-item value="admin">admin</mdui-menu-item>
+                  </mdui-select>
+                  <mdui-button
+                    variant={item.is_active ? "outlined" : "tonal"}
+                    className={item.is_active ? "compact" : "status completed"}
                     onClick={() => toggle(item)}
                   >
                     {item.is_active ? (
                       <>
-                        <XCircle size={14} />
+                        {createElement("mdui-icon-cancel", { slot: "icon" })}
                         停用
                       </>
                     ) : (
                       <>
-                        <CheckCircle2 size={14} />
+                        {createElement("mdui-icon-check-circle", {
+                          slot: "icon",
+                        })}
                         启用
                       </>
                     )}
-                  </button>
+                  </mdui-button>
                 </div>
               </div>
             ))}
