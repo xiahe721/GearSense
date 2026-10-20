@@ -1,33 +1,4 @@
 :root {
-  --mdui-color-primary-light: 64, 79, 105;
-  --mdui-color-primary-container-light: 220, 228, 246;
-  --mdui-color-on-primary-light: 255, 255, 255;
-  --mdui-color-on-primary-container-light: 18, 29, 52;
-  --mdui-color-secondary-light: 79, 91, 111;
-  --mdui-color-secondary-container-light: 222, 228, 239;
-  --mdui-color-on-secondary-light: 255, 255, 255;
-  --mdui-color-on-secondary-container-light: 27, 39, 58;
-  --mdui-color-tertiary-light: 106, 77, 92;
-  --mdui-color-tertiary-container-light: 248, 220, 229;
-  --mdui-color-on-tertiary-light: 255, 255, 255;
-  --mdui-color-on-tertiary-container-light: 57, 29, 43;
-  --mdui-color-background-light: 249, 249, 255;
-  --mdui-color-on-background-light: 27, 28, 32;
-  --mdui-color-surface-light: 249, 249, 255;
-  --mdui-color-on-surface-light: 27, 28, 32;
-  --mdui-color-surface-container-lowest-light: 255, 255, 255;
-  --mdui-color-surface-container-low-light: 243, 244, 251;
-  --mdui-color-surface-container-light: 237, 238, 246;
-  --mdui-color-surface-container-high-light: 231, 232, 240;
-  --mdui-color-surface-container-highest-light: 225, 226, 234;
-  --mdui-color-surface-variant-light: 225, 227, 236;
-  --mdui-color-on-surface-variant-light: 69, 71, 80;
-  --mdui-color-outline-light: 117, 119, 128;
-  --mdui-color-outline-variant-light: 197, 199, 208;
-  --mdui-color-error-light: 186, 26, 26;
-  --mdui-color-error-container-light: 255, 218, 214;
-  --mdui-color-on-error-light: 255, 255, 255;
-  --mdui-color-on-error-container-light: 65, 0, 2;
   --mdui-shape-corner-small: 0.5rem;
   --mdui-shape-corner-medium: 0.75rem;
   --mdui-shape-corner-large: 1rem;
@@ -83,6 +54,28 @@ mdui-navigation-drawer[classname~="app-drawer"]::part(panel) {
 }
 .app-bar-spacer {
   flex: 1;
+}
+.top-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.top-bar-icon,
+.account-trigger {
+  color: rgb(var(--mdui-color-on-surface));
+}
+.account-trigger mdui-avatar {
+  --size: 32px;
+}
+.color-swatch {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border: 1px solid rgba(var(--mdui-color-on-surface), 0.24);
+  border-radius: 50%;
+}
+mdui-dropdown mdui-menu {
+  min-width: 188px;
 }
 .account {
   color: rgb(var(--mdui-color-on-surface-variant));

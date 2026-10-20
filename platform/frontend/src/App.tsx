@@ -1,4 +1,4 @@
-import { createElement, useRef, useState } from "react";
+import { createElement, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -14,6 +14,13 @@ import {
   uploadFile,
   User,
 } from "./api/client";
+import {
+  applyAppearance,
+  COLOR_PRESETS,
+  ColorPresetId,
+  readAppearance,
+  ThemePreference,
+} from "./appearance";
 
 type Page =
   | "dashboard"
@@ -52,6 +59,16 @@ function NavIcon({ name }: { name: string }) {
 function routeToPage(pathname: string): Page {
   const value = pathname.replace(/^\/+/, "") as Page;
   return nav.some(([id]) => id === value) ? value : "dashboard";
+}
+
+function ThemeIcon({ theme }: { theme: ThemePreference }) {
+  return createElement(
+    theme === "dark"
+      ? "mdui-icon-dark-mode"
+      : theme === "light"
+        ? "mdui-icon-light-mode"
+        : "mdui-icon-brightness-auto",
+  );
 }
 
 function Panel({
@@ -136,6 +153,7 @@ function Login({ onLogin }: { onLogin: (user: User) => void }) {
 function App() {
   const location = useLocation();
   const navigate = useNavigate();
+  const [appearance, setAppearance] = useState(readAppearance);
   const [drawerOpen, setDrawerOpen] = useState(
     () => !window.matchMedia("(max-width: 959px)").matches,
   );
@@ -143,6 +161,9 @@ function App() {
     const raw = localStorage.getItem("gearsense_user");
     return raw ? JSON.parse(raw) : null;
   });
+  useEffect(() => {
+    applyAppearance(appearance.theme, appearance.colorId);
+  }, [appearance]);
   const routePage = routeToPage(location.pathname);
   if (!user) return <Login onLogin={setUser} />;
   const page =
@@ -173,9 +194,115 @@ function App() {
         </mdui-button-icon>
         <mdui-top-app-bar-title>{pageTitle}</mdui-top-app-bar-title>
         <div className="app-bar-spacer" />
-        <mdui-avatar label={user.username}>
-          {createElement("mdui-icon-person")}
-        </mdui-avatar>
+        <div className="top-bar-actions">
+          <mdui-dropdown placement="bottom-end">
+            <mdui-button-icon
+              slot="trigger"
+              aria-label="选择主题色"
+              className="top-bar-icon"
+            >
+              {createElement("mdui-icon-palette")}
+            </mdui-button-icon>
+            <mdui-menu>
+              <mdui-menu-item disabled>主题色</mdui-menu-item>
+              {COLOR_PRESETS.map((preset) => (
+                <mdui-menu-item
+                  key={preset.id}
+                  onClick={() =>
+                    setAppearance((current) => ({
+                      ...current,
+                      colorId: preset.id as ColorPresetId,
+                    }))
+                  }
+                >
+                  <span
+                    slot="icon"
+                    className="color-swatch"
+                    style={{ backgroundColor: preset.hex }}
+                  />
+                  {preset.label}
+                  {appearance.colorId === preset.id && (
+                    <span slot="end-icon">
+                      {createElement("mdui-icon-check")}
+                    </span>
+                  )}
+                </mdui-menu-item>
+              ))}
+            </mdui-menu>
+          </mdui-dropdown>
+          <mdui-dropdown placement="bottom-end">
+            <mdui-button-icon
+              slot="trigger"
+              aria-label="切换主题模式"
+              className="top-bar-icon"
+            >
+              <ThemeIcon theme={appearance.theme} />
+            </mdui-button-icon>
+            <mdui-menu>
+              <mdui-menu-item
+                onClick={() =>
+                  setAppearance((current) => ({ ...current, theme: "light" }))
+                }
+              >
+                {createElement("mdui-icon-light-mode", { slot: "icon" })}
+                浅色模式
+                {appearance.theme === "light" && (
+                  <span slot="end-icon">
+                    {createElement("mdui-icon-check")}
+                  </span>
+                )}
+              </mdui-menu-item>
+              <mdui-menu-item
+                onClick={() =>
+                  setAppearance((current) => ({ ...current, theme: "dark" }))
+                }
+              >
+                {createElement("mdui-icon-dark-mode", { slot: "icon" })}
+                深色模式
+                {appearance.theme === "dark" && (
+                  <span slot="end-icon">
+                    {createElement("mdui-icon-check")}
+                  </span>
+                )}
+              </mdui-menu-item>
+              <mdui-menu-item
+                onClick={() =>
+                  setAppearance((current) => ({ ...current, theme: "auto" }))
+                }
+              >
+                {createElement("mdui-icon-brightness-auto", { slot: "icon" })}
+                跟随系统
+                {appearance.theme === "auto" && (
+                  <span slot="end-icon">
+                    {createElement("mdui-icon-check")}
+                  </span>
+                )}
+              </mdui-menu-item>
+            </mdui-menu>
+          </mdui-dropdown>
+          <mdui-dropdown placement="bottom-end">
+            <mdui-button-icon
+              slot="trigger"
+              aria-label="打开账户菜单"
+              className="account-trigger"
+            >
+              <mdui-avatar label={user.username}>
+                {createElement("mdui-icon-person")}
+              </mdui-avatar>
+            </mdui-button-icon>
+            <mdui-menu>
+              <mdui-menu-item onClick={() => setPage("profile")}>
+                {createElement("mdui-icon-account-circle", { slot: "icon" })}
+                账户详情
+              </mdui-menu-item>
+              <mdui-divider />
+              <mdui-menu-item onClick={logout}>
+                {createElement("mdui-icon-logout", { slot: "icon" })}
+                退出登录
+              </mdui-menu-item>
+            </mdui-menu>
+          </mdui-dropdown>
+        </div>
         <span className="account">
           {user.username} · {user.role}
         </span>
