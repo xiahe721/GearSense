@@ -51,6 +51,18 @@ The mapping sent by the browser has this shape:
 }
 ```
 
+The importer also recognizes the A6 DAQ export used by `Archive.zip`: a
+metadata block ending in a `Data` line followed by tab-separated samples. The
+`Legend` row supplies channel names, `Total Data Rows` is shown during probe,
+and filename tokens such as `Chipped_20_0` are suggested as class, condition,
+speed, load, and grouping metadata. These suggestions remain editable and are
+stored in the dataset manifest for reproducibility.
+
+MCC5-THU style CSV files with a normal header are handled by the same mapping
+flow. The preview step reports the selected input shape, head, channel
+statistics, generated windows, class counts, sampling rate, and channel roles
+before the dataset is registered.
+
 For array files without a label column, the importer uses `default_label` or
 the source filename as the class label. MATLAB `.m` files are accepted when
 they contain a numeric matrix literal such as `data = [ ... ];`.

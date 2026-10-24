@@ -131,11 +131,16 @@ def preprocess_segment(segment: np.ndarray, mode: str = "dataset_default") -> np
 def select_features(matrix, names, mode, groups, channels):
     if mode == "compact":
         if len(names) != 17:
-            return matrix, names
+            selected_channels = set(int(channel) for channel in channels) if channels else None
+            indices = [index for index, name in enumerate(names) if selected_channels is None or int(name.rsplit("_", 1)[-1]) in selected_channels]
+            return matrix[:, indices], [names[index] for index in indices]
         indices = []
-        if "channel_std" in groups: indices += list(range(0, 8))
-        if "impulse" in groups: indices += list(range(8, 12))
-        if "spectrum" in groups: indices += list(range(12, 17))
+        selected_channels = set(int(channel) for channel in channels) if channels else set(range(8))
+        if "channel_std" in groups: indices += [channel for channel in range(8) if channel in selected_channels]
+        if "impulse" in groups:
+            if 0 in selected_channels: indices += [8, 9]
+            if 5 in selected_channels: indices += [10, 11]
+        if "spectrum" in groups and 5 in selected_channels: indices += list(range(12, 17))
         return matrix[:, indices], [names[i] for i in indices]
     prefixes = {"time": ("mean_", "std_", "rms_", "skew_", "kurtosis_", "peak_", "p2p_", "crest_", "impulse_", "clearance_", "shape_", "zcr_", "entropy_"), "frequency": ("dom_freq_", "spec_centroid_", "spec_spread_", "spec_entropy_", "band_"), "envelope": ("env_",)}
     short = ["Ch1电机", "Ch2行星x", "Ch3行星y", "Ch4行星z", "Ch5扭矩", "Ch6减速x", "Ch7减速y", "Ch8减速z"]
@@ -161,7 +166,12 @@ def train_ml(config: dict[str, Any], artifact_dir: Path, progress: Callable[[int
     mode = config.get("feature_mode", "compact")
     first_signal = np.load(signal_path(root, rows[0]["file"]), mmap_mode="r")
     channel_count = int(first_signal.shape[1]) if first_signal.ndim > 1 else 1
-    generic = channel_count != 8
+    overview = (config.get("dataset_manifest") or {}).get("overview", {})
+    manifest_format = (config.get("dataset_manifest") or {}).get("format")
+    channel_descriptions = overview.get("channels") or []
+    source_names = [item.get("source_column") if isinstance(item, dict) else str(item) for item in channel_descriptions]
+    legacy_layout = manifest_format == "a6_dataset_clean" or (channel_count == 8 and not source_names)
+    generic = not legacy_layout
     names = generic_feature_names(channel_count) if generic else (build_feature_names() if mode == "compact" else rich_feature_names())
     preprocessing = config.get("preprocessing", "dataset_default")
     cache_key = config.get("dataset_version_id", definition["id"])
@@ -180,7 +190,7 @@ def train_ml(config: dict[str, Any], artifact_dir: Path, progress: Callable[[int
             for index, row in values:
                 segment = preprocess_segment(np.asarray(signal[int(row["start"]): int(row["start"]) + int(row["length"])]), preprocessing)
                 sample_rate = float(row.get("sample_rate_hz") or config.get("sample_rate_hz") or 5120)
-                matrix[index] = generic_features(segment, sample_rate) if generic else (seg_features(segment) if mode == "compact" else window_features(segment, sample_rate))
+                matrix[index] = generic_features(segment, sample_rate) if generic else (seg_features(segment, sample_rate) if mode == "compact" else window_features(segment, sample_rate))
             progress(8 + int(17 * number / max(len(grouped), 1)), f"构造{mode}特征")
         np.save(cache, matrix)
     labels = sorted({row["cls"] for row in rows})
@@ -234,7 +244,9 @@ def train_cnn(config: dict[str, Any], artifact_dir: Path, progress: Callable[[in
     if not selected or len(labels) < 2: raise ValueError("CNN 训练至少需要两个类别和可用样本")
     first_signal = np.load(signal_path(root, rows[0]["file"]), mmap_mode="r")
     channel_count = int(first_signal.shape[1]) if first_signal.ndim > 1 else 1
-    channels = [int(channel) for channel in (config.get("channels") or list(range(channel_count))) if int(channel) < channel_count]
+    channels = [int(channel) for channel in (config.get("channels") or list(range(channel_count)))]
+    if any(channel < 0 or channel >= channel_count for channel in channels):
+        raise ValueError(f"选择的通道超出数据集范围（共 {channel_count} 个通道）")
     if not channels:
         channels = list(range(channel_count))
     raw = np.zeros((len(selected), int(rows[0]["length"]), channel_count), dtype=np.float32)

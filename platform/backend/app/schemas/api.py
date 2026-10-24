@@ -13,6 +13,11 @@ class UserUpdateRequest(BaseModel):
     role: str | None = None
     is_active: bool | None = None
 class DatasetImportRequest(BaseModel): dataset_id: str; version: str = "v1"; name: str; path: str; checksum: bool = True
+class DatasetUploadCompleteRequest(BaseModel):
+    dataset_id: str
+    version: str
+    name: str
+    mapping: dict[str, Any] | None = None
 class WorkflowRequest(BaseModel): name: str = "未命名工作流"; config: dict[str, Any] = Field(default_factory=dict)
 class JobRequest(BaseModel):
     name: str = "未命名训练"

@@ -54,7 +54,7 @@ def build_feature_names() -> list[str]:
     return names
 
 
-def seg_features(seg: np.ndarray) -> np.ndarray:
+def seg_features(seg: np.ndarray, fs: float = FS) -> np.ndarray:
     """一个窗(2048 x 8) -> 17 维特征。"""
     f = []
     # 1) 各通道标准差
@@ -74,7 +74,7 @@ def seg_features(seg: np.ndarray) -> np.ndarray:
     X = np.abs(np.fft.rfft(x * np.hanning(x.size)))
     P = X ** 2
     tot = float(P.sum()) or 1.0
-    fr = np.fft.rfftfreq(x.size, 1 / FS)
+    fr = np.fft.rfftfreq(x.size, 1 / max(float(fs), 1.0))
     for lo, hi in ((0, 500), (500, 1000), (1000, 1500), (1500, 2000)):
         m = (fr >= lo) & (fr < hi)
         f.append(float(P[m].sum() / tot))

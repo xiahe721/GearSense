@@ -1,5 +1,6 @@
 from __future__ import annotations
 import csv
+import itertools
 import json
 import tempfile
 import uuid
@@ -7,7 +8,7 @@ import zipfile
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 import numpy as np
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.auth.dependencies import current_user, require_roles
@@ -17,7 +18,7 @@ from app.db.session import get_db
 from app.datasets.adapters import build_normalized_dataset, probe_path, probe_zip
 from app.ml.features import CLASS_CN
 from app.ml.training import CHANNELS, FEATURE_MODES, MODEL_DEFS, dataset_root, legacy_dataset, split_rows
-from app.schemas.api import DatasetImportRequest
+from app.schemas.api import DatasetImportRequest, DatasetUploadCompleteRequest
 from app.storage.filesystem import manifest, resolve_import_path
 from app.storage.object_store import enabled as object_storage_enabled, presigned_put, download as download_object
 
@@ -133,7 +134,7 @@ def preview_upload(upload_id: str, payload: dict, user: User = Depends(require_r
         segments_path = preview_root / "segments.csv"
         with segments_path.open(encoding="utf-8", newline="") as handle:
             reader = csv.DictReader(handle)
-            head = [next(reader) for _ in range(12)]
+            head = list(itertools.islice(reader, 12))
         signal_stats = []
         if head:
             signal_path = preview_root / "signals" / head[0]["file"]
@@ -152,16 +153,33 @@ def preview_upload(upload_id: str, payload: dict, user: User = Depends(require_r
         shutil.rmtree(preview_root, ignore_errors=True)
 
 @router.post("/upload-sessions/{upload_id}/complete")
-def complete_upload(upload_id: str, dataset_id: str, version: str, name: str, mapping: str | None = None, user: User = Depends(require_roles("admin", "researcher")), db: Session = Depends(get_db)):
+def complete_upload(
+    upload_id: str,
+    payload: DatasetUploadCompleteRequest | None = Body(default=None),
+    dataset_id: str | None = None,
+    version: str | None = None,
+    name: str | None = None,
+    mapping: str | None = None,
+    user: User = Depends(require_roles("admin", "researcher")),
+    db: Session = Depends(get_db),
+):
+    if payload is not None:
+        dataset_id, version, name = payload.dataset_id, payload.version, payload.name
+        config = payload.mapping or {}
+    else:
+        if not dataset_id or not version or not name:
+            raise HTTPException(422, "dataset_id、version、name 为必填项")
+        config = {}
+        if mapping:
+            try:
+                config = json.loads(mapping)
+            except json.JSONDecodeError as exc:
+                raise HTTPException(400, "mapping 不是有效 JSON") from exc
     directory, session = _session(upload_id)
     if session["owner_id"] != user.id: raise HTTPException(404, "上传会话不存在")
     directory, session, prepared = _prepare_upload(upload_id)
     if db.scalar(select(DatasetVersion).where(DatasetVersion.dataset_id == dataset_id, DatasetVersion.version == version)):
         raise HTTPException(409, "数据集版本已存在")
-    config: dict = {}
-    if mapping:
-        try: config = json.loads(mapping)
-        except json.JSONDecodeError as exc: raise HTTPException(400, "mapping 不是有效 JSON") from exc
     normalized = prepared
     if not (prepared.is_dir() and (prepared / "segments.csv").exists() and (prepared / "signals").exists()):
         if not config:

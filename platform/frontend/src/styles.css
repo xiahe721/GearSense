@@ -354,6 +354,15 @@ mdui-dropdown mdui-menu {
   font-size: 0.8rem;
   font-weight: 500;
 }
+.form .native-field select {
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 12px;
+  border: 1px solid rgb(var(--mdui-color-outline));
+  border-radius: var(--mdui-shape-corner-extra-small);
+  background: rgb(var(--mdui-color-surface));
+  color: rgb(var(--mdui-color-on-surface));
+}
 .form mdui-text-field,
 .form mdui-select {
   width: 100%;

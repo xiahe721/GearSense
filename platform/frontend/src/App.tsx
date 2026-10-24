@@ -588,15 +588,23 @@ function DatasetImportWizard({ user, onBack, onComplete, onDirtyChange }: { user
     }
     return result;
   }
-  async function makePreview() {
-    if (mode === "mounted") { setStep(3); return; }
+  async function makePreview(advance = true, automatic = false) {
+    if (mode === "mounted") { if (advance) setStep(3); return; }
     if (!uploadId || !probe) throw new Error("请先上传并探测数据");
-    setMessage("正在生成处理预览…");
-    const result = await previewUpload(uploadId, configuredMapping());
+    if (!automatic) setMessage("正在生成处理预览…");
+    const result = await previewUpload(uploadId, { ...configuredMapping(), preview_only: true, preview_max_samples: 65536, preview_max_files: 12 });
     setProcessedPreview(result);
-    setMessage("");
-    setStep(3);
+    if (!automatic) setMessage("");
+    if (advance) setStep(3);
   }
+  const mappingFingerprint = JSON.stringify({ mapping, selectedFiles, fileMetadata, channelMetadata, advancedMapping });
+  useEffect(() => {
+    if (step !== 2 || mode !== "upload" || !uploadId || !probe) return;
+    const timer = window.setTimeout(() => {
+      void makePreview(false, true).catch((err) => setMessage(err instanceof Error ? err.message : "预览失败"));
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [step, mode, uploadId, probe, mappingFingerprint]);
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (step !== 3) return;
@@ -774,14 +782,22 @@ function DatasetImportWizard({ user, onBack, onComplete, onDirtyChange }: { user
                 </div>
               )}
               {step === 2 && mode === "mounted" && <mdui-button type="button" variant="tonal" onClick={() => void (async () => { try { await makePreview(); } catch (err) { setMessage(err instanceof Error ? err.message : "预览失败"); } })()}>下一步：确认登记</mdui-button>}
-              {step === 3 && <div className="processed-preview">
+              {processedPreview && <div className="processed-preview">
                 <div className="mapper-toolbar"><b>处理结果确认</b><small>以下内容来自临时规范化结果，确认后才会正式登记。</small></div>
-                {processedPreview ? <>
-                  <div className="stats preview-stats"><Stat label="处理窗口" value={processedPreview.overview.segment_count ?? 0} /><Stat label="信号文件" value={processedPreview.overview.file_count ?? 0} /><Stat label="采样率" value={`${processedPreview.overview.sample_rate_hz ?? 0} Hz`} /><Stat label="通道数" value={processedPreview.overview.channels?.length ?? 0} /></div>
+                <>
+                  <div className="stats preview-stats"><Stat label="处理窗口" value={processedPreview.overview.segment_count ?? 0} /><Stat label="信号文件" value={processedPreview.overview.file_count ?? 0} /><Stat label="采样率" value={`${processedPreview.overview.sample_rate_hz ?? 0} Hz`} /><Stat label="通道数" value={processedPreview.overview.channels?.length ?? 0} /><Stat label="输入 shape" value={processedPreview.overview.source_shapes?.[0]?.shape?.join(" × ") ?? "—"} /></div>
                   <div className="preview-class-list"><b>类别统计</b>{(processedPreview.overview.classes ?? []).map((item: any) => <span key={item.id}>{item.name}: {item.segments}</span>)}</div>
                   <div className="table-scroll"><table><thead><tr>{Object.keys(processedPreview.head[0] ?? {}).map((key) => <th key={key}>{key}</th>)}</tr></thead><tbody>{processedPreview.head.map((row, index) => <tr key={index}>{Object.keys(processedPreview.head[0] ?? {}).map((key) => <td key={key}>{row[key]}</td>)}</tr>)}</tbody></table></div>
                   <div className="table-scroll"><table><thead><tr><th>通道</th><th>角色</th><th>单位</th><th>均值</th><th>标准差</th><th>最小值</th><th>最大值</th></tr></thead><tbody>{processedPreview.signal_stats.map((item) => <tr key={item.channel}><td>{item.channel}</td><td>{item.role}</td><td>{item.unit || "—"}</td><td>{item.mean}</td><td>{item.std}</td><td>{item.min}</td><td>{item.max}</td></tr>)}</tbody></table></div>
-                </> : <Notice>服务器目录登记不经过文件转换，确认名称、版本和路径后即可登记。</Notice>}
+                </>
+                <div className="wizard-actions">
+                  {step === 3 ? <mdui-button type="button" variant="outlined" onClick={() => setStep(2)}>返回修改</mdui-button> : <mdui-button type="button" variant="outlined" onClick={() => setStep(3)}>打开完整确认</mdui-button>}
+                  {step === 3 && <mdui-button variant="filled" type="submit">{createElement("mdui-icon-check", { slot: "icon" })}确认并登记</mdui-button>}
+                </div>
+              </div>}
+              {step === 3 && mode === "mounted" && <div className="processed-preview">
+                <div className="mapper-toolbar"><b>登记确认</b><small>服务器目录将按当前路径直接登记。</small></div>
+                <Notice>服务器目录登记不经过文件转换，确认名称、版本和路径后即可登记。</Notice>
                 <div className="wizard-actions"><mdui-button type="button" variant="outlined" onClick={() => setStep(2)}>返回修改</mdui-button><mdui-button variant="filled" type="submit">{createElement("mdui-icon-check", { slot: "icon" })}确认并登记</mdui-button></div>
               </div>}
               {step === 1 && mode === "mounted" && <mdui-button type="button" variant="tonal" onClick={() => setStep(2)}>下一步：确认路径</mdui-button>}
@@ -927,7 +943,7 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
   const [dataset, setDataset] = useState("");
   const [featureMode, setFeatureMode] = useState("compact");
   const [groups, setGroups] = useState(["channel_std", "impulse", "spectrum"]);
-  const [channels, setChannels] = useState([5, 6, 7]);
+  const [channels, setChannels] = useState<number[]>([]);
   const [model, setModel] = useState("random_forest");
   const [name, setName] = useState("GearSense 训练");
   const [preprocessing, setPreprocessing] = useState("dataset_default");
@@ -939,6 +955,26 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
   const selectedDataset = datasets.data?.find((item) => item.id === dataset);
   const selectedOverview =
     selectedDataset?.manifest.overview ?? selectedDataset?.manifest;
+  const manifestChannels = Array.isArray(selectedOverview?.channels)
+    ? selectedOverview.channels
+    : [];
+  const channelSource = manifestChannels.length
+    ? manifestChannels
+    : Array.isArray(selectedOverview?.channel_stats)
+      ? selectedOverview.channel_stats
+      : [];
+  const availableChannels: Array<{ index: number; label: string; role: string }> = channelSource.map((channel: any, index: number) => ({
+    index,
+    label: typeof channel === "string"
+      ? channel
+      : channel.name ?? channel.channel ?? channel.source_column ?? `通道 ${index + 1}`,
+    role: typeof channel === "string" ? "signal" : channel.role ?? "signal",
+  }));
+  useEffect(() => {
+    if (!selectedDataset) return;
+    const indices = availableChannels.map((channel: { index: number; label: string; role: string }) => channel.index);
+    setChannels(indices.length ? indices : [0, 1, 2, 3, 4, 5, 6, 7]);
+  }, [selectedDataset?.id]);
   const toggle = (
     list: string[],
     value: string,
@@ -1030,22 +1066,21 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
         <div className="form">
           {step === 1 && (
             <>
-              <mdui-select
-                label="数据集版本"
-                variant="outlined"
-                value={dataset}
-                onChange={(e) =>
-                  setDataset((e.target as HTMLInputElement).value)
-                }
-                required
-              >
-                <mdui-menu-item value="">请选择</mdui-menu-item>
+              <label className="native-field">
+                <span>数据集版本</span>
+                <select
+                  value={dataset}
+                  onChange={(e) => setDataset(e.target.value)}
+                  required
+                >
+                  <option value="">请选择</option>
                 {datasets.data?.map((item) => (
-                  <mdui-menu-item value={item.id} key={item.id}>
+                  <option value={item.id} key={item.id}>
                     {item.name} · {item.version}
-                  </mdui-menu-item>
+                  </option>
                 ))}
-              </mdui-select>
+                </select>
+              </label>
               {selectedDataset && (
                 <div className="dataset-summary">
                   <b>{selectedDataset.name}</b>
@@ -1055,7 +1090,7 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
                     {selectedOverview?.classes?.length ?? 0} 类
                   </span>
                   <span>
-                    采样率 {selectedOverview?.sampling_rate ?? 5120} Hz · 窗口{" "}
+                    采样率 {selectedOverview?.sampling_rate_hz ?? selectedOverview?.sampling_rate ?? 5120} Hz · 窗口{" "}
                     {selectedOverview?.window ?? "—"}
                   </span>
                 </div>
@@ -1148,27 +1183,18 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
               </fieldset>
               <fieldset>
                 <legend>通道</legend>
-                <div className="check-grid channels">
-                  {[
-                    "Ch1 电机振动",
-                    "Ch2 行星齿轮箱 x",
-                    "Ch3 行星齿轮箱 y",
-                    "Ch4 行星齿轮箱 z",
-                    "Ch5 电机扭矩",
-                    "Ch6 减速器 x",
-                    "Ch7 减速器 y",
-                    "Ch8 减速器 z",
-                  ].map((label, index) => (
+                {selectedDataset && availableChannels.length ? <div className="check-grid channels">
+                  {availableChannels.map(({ label, index, role }: { index: number; label: string; role: string }) => (
                     <mdui-checkbox
                       className="check-item"
-                      key={label}
+                      key={`${index}-${label}`}
                       checked={channels.includes(index)}
                       onChange={() => toggleChannel(index)}
                     >
-                      {label}
+                      {label}{role !== "signal" ? ` · ${role}` : ""}
                     </mdui-checkbox>
                   ))}
-                </div>
+                </div> : <Notice>请先在步骤 1 选择数据集版本，系统会显示该数据集的实际通道名称。</Notice>}
               </fieldset>
             </>
           )}

@@ -144,10 +144,9 @@ export async function completeUpload(
   payload: { dataset_id: string; version: string; name: string; mapping?: Record<string, unknown> },
 ) {
   const safePayload = uploadMetadataSchema.parse(payload);
-  const query = new URLSearchParams({ ...safePayload, ...(payload.mapping ? { mapping: JSON.stringify(payload.mapping) } : {}) }).toString();
   return request<Dataset>(
-    `/api/v1/datasets/upload-sessions/${uploadId}/complete?${query}`,
-    { method: "POST" },
+    `/api/v1/datasets/upload-sessions/${uploadId}/complete`,
+    { method: "POST", body: JSON.stringify({ ...safePayload, ...(payload.mapping ? { mapping: payload.mapping } : {}) }) },
   );
 }
 import { z } from "zod";
