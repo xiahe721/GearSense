@@ -8,9 +8,11 @@ import {
   createUpload,
   Dataset,
   DatasetProbe,
+  DatasetPreview,
   Job,
   Model,
   probeUpload,
+  previewUpload,
   request,
   signIn,
   uploadFile,
@@ -27,6 +29,7 @@ import {
 type Page =
   | "dashboard"
   | "datasets"
+  | "dataset-import"
   | "workflow"
   | "jobs"
   | "models"
@@ -36,6 +39,7 @@ type Page =
 const nav: Array<[Page, string, string]> = [
   ["dashboard", "概览", "dashboard"],
   ["datasets", "数据集", "storage"],
+  ["dataset-import", "导入数据集", "upload"],
   ["workflow", "训练工作流", "auto_awesome"],
   ["jobs", "任务与评估", "monitor-heart"],
   ["models", "模型注册表", "model_training"],
@@ -55,6 +59,7 @@ function NavIcon({ name }: { name: string }) {
     admin_panel_settings: createElement("mdui-icon-admin-panel-settings", {
       slot: "icon",
     }),
+    upload: createElement("mdui-icon-upload", { slot: "icon" }),
   };
   return icons[name] ?? null;
 }
@@ -163,6 +168,7 @@ function App() {
     const raw = localStorage.getItem("gearsense_user");
     return raw ? JSON.parse(raw) : null;
   });
+  const [importDraftActive, setImportDraftActive] = useState(false);
   useEffect(() => {
     applyAppearance(appearance.theme, appearance.colorId);
   }, [appearance]);
@@ -170,10 +176,16 @@ function App() {
   if (!user) return <Login onLogin={setUser} />;
   const page =
     (routePage === "admin" && user.role !== "admin") ||
-    (routePage === "workflow" && user.role === "viewer")
+    (routePage === "workflow" && user.role === "viewer") ||
+    (routePage === "dataset-import" && user.role === "viewer")
       ? "dashboard"
       : routePage;
-  function setPage(next: Page) {
+  function setPage(next: Page, skipImportPrompt = false) {
+    if (!skipImportPrompt && page === "dataset-import" && next !== "dataset-import" && importDraftActive) {
+      const leave = window.confirm("当前数据集导入尚未完成，离开页面会丢失已上传文件和映射设置。确定离开吗？");
+      if (!leave) return;
+      setImportDraftActive(false);
+    }
     navigate(next === "dashboard" ? "/" : `/${next}`);
     if (window.matchMedia("(max-width: 959px)").matches) {
       setDrawerOpen(false);
@@ -330,7 +342,8 @@ function App() {
             .filter(
               ([id]) =>
                 (id !== "admin" || user.role === "admin") &&
-                (id !== "workflow" || user.role !== "viewer"),
+                (id !== "workflow" || user.role !== "viewer") &&
+                (id !== "dataset-import" || user.role !== "viewer"),
             )
             .map(([id, label, icon]) => (
               <mdui-list-item
@@ -354,7 +367,8 @@ function App() {
         {page === "dashboard" && (
           <Dashboard go={setPage} canTrain={user.role !== "viewer"} />
         )}
-        {page === "datasets" && <Datasets user={user} />}
+        {page === "datasets" && <Datasets user={user} onImport={() => setPage("dataset-import")} />}
+        {page === "dataset-import" && <DatasetImportWizard user={user} onBack={() => setPage("datasets")} onComplete={() => { setImportDraftActive(false); setPage("datasets", true); }} onDirtyChange={setImportDraftActive} />}
         {page === "workflow" && (
           <Workflow onSubmitted={() => setPage("jobs")} />
         )}
@@ -458,12 +472,42 @@ function Stat({ label, value }: { label: string; value: string | number }) {
   );
 }
 
-function Datasets({ user }: { user: User }) {
+function Datasets({ user, onImport }: { user: User; onImport: () => void }) {
   const data = useQuery({
     queryKey: ["datasets"],
     queryFn: () => request<Dataset[]>("/api/v1/datasets/versions"),
   });
   const [selected, setSelected] = useState("");
+  const detail = useQuery({
+    queryKey: ["dataset", selected],
+    queryFn: () => request<Dataset>(`/api/v1/datasets/${selected}`),
+    enabled: Boolean(selected),
+  });
+  return (
+    <section className="page">
+      <div className="heading">
+        <div>
+          <h2>数据集概览</h2>
+          <p>查看已登记的数据集版本、类别分布、切分统计和信号预览。</p>
+        </div>
+        {user.role !== "viewer" && <mdui-button variant="filled" onClick={onImport}>{createElement("mdui-icon-upload", { slot: "icon" })}导入数据集</mdui-button>}
+      </div>
+      <Panel title="已登记版本">
+        <div className="list">
+          {data.data?.length ? data.data.map((item) => (
+            <mdui-button variant="text" className={`row selectable ${selected === item.id ? "selected" : ""}`} key={item.id} onClick={() => setSelected(item.id)}>
+              <div><b>{item.name}</b><small>{item.dataset_id} · {item.version} · {item.source_type}</small></div>
+              <span className="status completed">{item.status}</span>
+            </mdui-button>
+          )) : <Notice>还没有登记的数据集版本。点击右上角开始导入。</Notice>}
+        </div>
+      </Panel>
+      {selected && detail.data && <DatasetDetail dataset={detail.data} />}
+    </section>
+  );
+}
+
+function DatasetImportWizard({ user, onBack, onComplete, onDirtyChange }: { user: User; onBack: () => void; onComplete: () => void; onDirtyChange: (dirty: boolean) => void }) {
   const [mode, setMode] = useState<"mounted" | "upload">("upload");
   const [name, setName] = useState("");
   const [datasetId, setDatasetId] = useState("");
@@ -474,6 +518,10 @@ function Datasets({ user }: { user: User }) {
   const [probe, setProbe] = useState<DatasetProbe | null>(null);
   const [uploadId, setUploadId] = useState("");
   const [selectedFiles, setSelectedFiles] = useState<string[]>([]);
+  const [previewFile, setPreviewFile] = useState("");
+  const [fileSearch, setFileSearch] = useState("");
+  const [fileMetadata, setFileMetadata] = useState<Record<string, { label?: string; group?: string; [key: string]: any }>>({});
+  const [channelMetadata, setChannelMetadata] = useState<Record<string, { name?: string; role?: string; unit?: string }>>({});
   const [mapping, setMapping] = useState<Record<string, any>>({
     channel_columns: [],
     label_column: "",
@@ -484,14 +532,25 @@ function Datasets({ user }: { user: User }) {
   });
   const [advancedMapping, setAdvancedMapping] = useState("");
   const [message, setMessage] = useState("");
-  const detail = useQuery({
-    queryKey: ["dataset", selected],
-    queryFn: () => request<Dataset>(`/api/v1/datasets/${selected}`),
-    enabled: Boolean(selected),
-  });
-  const activeProbeFile = probe?.files.find((item) => item.file === selectedFiles[0]) ?? probe?.files[0];
+  const [step, setStep] = useState(1);
+  const [processedPreview, setProcessedPreview] = useState<DatasetPreview | null>(null);
+  const draftActive = Boolean(file || uploadId || probe || processedPreview || name.trim() || datasetId.trim() || path.trim());
+  useEffect(() => {
+    onDirtyChange(draftActive);
+  }, [draftActive, onDirtyChange]);
+  useEffect(() => {
+    if (!draftActive) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [draftActive]);
+  const activeProbeFile = probe?.files.find((item) => item.file === previewFile) ?? probe?.files[0];
   const availableColumns = activeProbeFile?.numeric_columns ?? [];
   const allFiles = probe?.files ?? [];
+  const visibleFiles = allFiles.filter((item) => item.file.toLowerCase().includes(fileSearch.toLowerCase()));
   function updateMapping(key: string, value: any) {
     setMapping((current) => ({ ...current, [key]: value }));
   }
@@ -502,13 +561,45 @@ function Datasets({ user }: { user: User }) {
     const result = await probeUpload(session.upload_id);
     setUploadId(session.upload_id);
     setProbe(result);
-    const first = result.files[0];
-    setSelectedFiles(first ? [first.file] : []);
-    updateMapping("channel_columns", first?.numeric_columns?.slice(0, 8) ?? []);
+    const eligible = result.files.filter((item) => !item.error);
+    const first = eligible[0] ?? result.files[0];
+    const vibrationColumns = (first?.numeric_columns ?? []).filter((column) => /vib|accel|accelerat/i.test(column));
+    const defaultSignalColumns = vibrationColumns.length ? vibrationColumns : (first?.numeric_columns ?? []).slice(0, 8);
+    setSelectedFiles(eligible.map((item) => item.file));
+    setPreviewFile(first?.file ?? "");
+    setFileMetadata(Object.fromEntries(eligible.map((item) => [item.file, { label: item.suggested_label || "", group: item.file.replace(/\.[^.]+$/, ""), ...(item.suggested_metadata ?? {}) }])));
+    setChannelMetadata(Object.fromEntries((first?.numeric_columns ?? []).map((column) => {
+      const lower = column.toLowerCase();
+      const role = /vib|accel|accelerat/.test(lower) ? "vibration" : /speed|rpm/.test(lower) ? "speed" : /torque/.test(lower) ? "torque" : "signal";
+      const name = column.replace(/^motor_vibration_/, "Motor vibration ").replace(/^gearbox_vibration_/, "Gearbox vibration ").replace(/_/g, " ");
+      return [column, { name, role, unit: role === "vibration" ? "g" : role === "torque" ? "Nm" : "" }];
+    })));
+    if (result.hints?.[0]?.sample_rate_hz) updateMapping("sample_rate_hz", result.hints[0].sample_rate_hz);
+    updateMapping("channel_columns", defaultSignalColumns);
+    setStep(2);
     return { uploadId: session.upload_id, probe: result };
+  }
+  function configuredMapping() {
+    const currentFiles = selectedFiles.length ? selectedFiles : allFiles.map((item) => item.file);
+    let result: Record<string, any> = { ...mapping, files: currentFiles, file_metadata: fileMetadata, channel_metadata: channelMetadata };
+    if (advancedMapping.trim()) {
+      try { result = { ...result, ...JSON.parse(advancedMapping) }; }
+      catch { throw new Error("高级映射 JSON 格式不正确"); }
+    }
+    return result;
+  }
+  async function makePreview() {
+    if (mode === "mounted") { setStep(3); return; }
+    if (!uploadId || !probe) throw new Error("请先上传并探测数据");
+    setMessage("正在生成处理预览…");
+    const result = await previewUpload(uploadId, configuredMapping());
+    setProcessedPreview(result);
+    setMessage("");
+    setStep(3);
   }
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (step !== 3) return;
     setMessage("");
     try {
       const id = datasetId || name.toLowerCase().trim().replace(/\s+/g, "-");
@@ -526,25 +617,15 @@ function Datasets({ user }: { user: User }) {
       } else {
         const prepared = probe ? { uploadId, probe } : await uploadAndProbe();
         const currentUploadId = prepared.uploadId;
-        const currentProbe = prepared.probe;
-        const currentFiles = selectedFiles.length ? selectedFiles : currentProbe.files.map((item) => item.file);
-        let configuredMapping = { ...mapping, files: currentFiles };
-        if (advancedMapping.trim()) {
-          try {
-            configuredMapping = { ...configuredMapping, ...JSON.parse(advancedMapping) };
-          } catch {
-            throw new Error("高级映射 JSON 格式不正确");
-          }
-        }
+        const configured = configuredMapping();
         await completeUpload(currentUploadId, {
           dataset_id: id,
           version,
           name,
-          mapping: configuredMapping,
+          mapping: configured,
         });
       }
       setMessage("数据集版本已登记");
-      data.refetch();
       setName("");
       setDatasetId("");
       setPath("");
@@ -552,8 +633,15 @@ function Datasets({ user }: { user: User }) {
       setProbe(null);
       setUploadId("");
       setSelectedFiles([]);
+      setPreviewFile("");
+      setFileSearch("");
+      setFileMetadata({});
+      setChannelMetadata({});
       setMapping({ channel_columns: [], label_column: "", sample_rate_hz: 25600, window_length: 2048, hop_length: 1024, default_label: "" });
       setAdvancedMapping("");
+      setProcessedPreview(null);
+      setStep(1);
+      onComplete();
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "导入失败");
     }
@@ -562,33 +650,17 @@ function Datasets({ user }: { user: User }) {
     <section className="page">
       <div className="heading">
         <div>
-          <h2>数据集目录</h2>
-          <p>上传后先探测字段，再配置通道、标签、采样率和窗口；CSV、TXT、MATLAB .m、NPY/NPZ 及 ZIP 均可接入。</p>
+          <h2>导入数据集</h2>
+          <p>按步骤上传、识别、映射并确认规范化结果，确认无误后才会登记为数据集版本。</p>
         </div>
+        <mdui-button variant="outlined" onClick={onBack}>{createElement("mdui-icon-arrow-back", { slot: "icon" })}返回数据集概览</mdui-button>
       </div>
-      <div className="grid">
-        <Panel title="已登记版本">
-          <div className="list">
-            {data.data?.map((item) => (
-              <mdui-button
-                variant="text"
-                className={`row selectable ${selected === item.id ? "selected" : ""}`}
-                key={item.id}
-                onClick={() => setSelected(item.id)}
-              >
-                <div>
-                  <b>{item.name}</b>
-                  <small>
-                    {item.dataset_id} · {item.version} · {item.source_type}
-                  </small>
-                </div>
-                <span className="status completed">{item.status}</span>
-              </mdui-button>
-            ))}
-          </div>
-        </Panel>
+      <div className="wizard-steps" aria-label="导入步骤">
+        {["基本信息", "文件识别与映射", "结果确认"].map((label, index) => <div className={`wizard-step ${step === index + 1 ? "active" : ""} ${step > index + 1 ? "done" : ""}`} key={label}><span>{index + 1}</span><b>{label}</b></div>)}
+      </div>
+      <div className="grid dataset-page-layout">
         {user.role !== "viewer" ? (
-          <Panel title="添加自定义数据集">
+          <Panel title={step === 1 ? "1. 基本信息与数据源" : step === 2 ? "2. 文件识别与字段映射" : "3. 结果确认"}>
             <div className="segmented">
               <mdui-button
                 variant={mode === "upload" ? "tonal" : "outlined"}
@@ -640,7 +712,7 @@ function Datasets({ user }: { user: User }) {
                     className="file-input"
                     type="file"
                     accept=".zip,.csv,.txt,.m,.npy,.npz,.mat"
-                    onChange={(e) => { setFile(e.target.files?.[0] ?? null); setProbe(null); setUploadId(""); }}
+                    onChange={(e) => { setFile(e.target.files?.[0] ?? null); setProbe(null); setUploadId(""); setSelectedFiles([]); setFileMetadata({}); setPreviewFile(""); }}
                   />
                   <mdui-button
                     variant="outlined"
@@ -671,21 +743,25 @@ function Datasets({ user }: { user: User }) {
                   上传并探测字段
                 </mdui-button>
               )}
-              {mode === "upload" && probe && (
+              {step === 2 && mode === "upload" && probe && (
                 <div className="dataset-mapper">
                   <div className="mapper-toolbar">
                     <b>字段映射</b>
-                    <small>{probe.file_count} 个文件 · 支持 {probe.supported_suffixes.join("、")}</small>
+                    <small>{probe.file_count} 个可读数据文件 / 压缩包共 {probe.tree_file_count} 个文件 · {probe.supported_suffixes.join("、")}</small>
                   </div>
+                  {probe.hints?.map((hint) => <div className="dataset-detection" key={hint.id}><b>自动识别：{hint.name}</b><span>置信度 {Math.round(hint.confidence * 100)}% · 建议采样率 {hint.sample_rate_hz} Hz</span><small>建议通道：{hint.channels?.join(" / ")}；文件名类别关键词：{hint.fault_tokens?.join("、")}</small></div>)}
+                  <details className="archive-tree"><summary>压缩包完整目录结构（{probe.tree.length} 项）</summary><div className="tree-list">{probe.tree.map((entry) => <div className={!entry.supported && entry.type === "file" ? "unsupported" : ""} key={entry.path}><code>{entry.type === "directory" ? "▸ " : "  "}{entry.path}</code><small>{entry.type === "file" ? `${(entry.size_bytes / 1024).toFixed(1)} KB${entry.supported ? " · 可识别" : " · 暂不解析"}` : "目录"}</small></div>)}</div></details>
                   <label>参与导入的文件
+                    <div className="mapper-toolbar"><input value={fileSearch} onChange={(event) => setFileSearch(event.target.value)} placeholder="按文件名或目录筛选" /><span><button type="button" className="text-action" onClick={() => setSelectedFiles((current) => [...new Set([...current, ...visibleFiles.filter((item) => !item.error).map((item) => item.file)])])}>全选筛选结果</button><button type="button" className="text-action" onClick={() => setSelectedFiles((current) => current.filter((value) => !visibleFiles.some((item) => item.file === value)))}>取消筛选结果</button></span></div>
                     <div className="check-grid">
-                      {allFiles.map((item) => <label className="check-item" key={item.file}><input type="checkbox" checked={selectedFiles.includes(item.file)} onChange={(event) => setSelectedFiles((current) => event.target.checked ? [...current, item.file] : current.filter((value) => value !== item.file))} />{item.file}{item.error ? `（${item.error}）` : ""}</label>)}
+                      {visibleFiles.map((item) => <label className="check-item" key={item.file}><input type="checkbox" checked={selectedFiles.includes(item.file)} disabled={Boolean(item.error)} onChange={(event) => setSelectedFiles((current) => event.target.checked ? [...current, item.file] : current.filter((value) => value !== item.file))} />{item.file}{item.suggested_label ? ` · ${item.suggested_label}` : ""}{item.error ? `（${item.error}）` : ""}</label>)}
                     </div>
                   </label>
-                  <label>预览文件<select value={activeProbeFile?.file ?? ""} onChange={(event) => setSelectedFiles((current) => [event.target.value, ...current.filter((value) => value !== event.target.value)])}>{allFiles.map((item) => <option value={item.file} key={item.file}>{item.file}</option>)}</select></label>
+                  <label>预览文件<select value={activeProbeFile?.file ?? ""} onChange={(event) => setPreviewFile(event.target.value)}>{allFiles.map((item) => <option value={item.file} key={item.file}>{item.file}</option>)}</select></label>
                   <label>信号列（可多选）
                     <select multiple value={mapping.channel_columns ?? []} onChange={(event) => updateMapping("channel_columns", Array.from(event.target.selectedOptions, (option) => option.value))}>{availableColumns.map((column) => <option value={column} key={column}>{column}</option>)}</select>
                   </label>
+                  <details className="archive-tree"><summary>通道语义、单位和角色</summary><div className="table-scroll file-metadata"><table><thead><tr><th>源列</th><th>显示名称</th><th>角色</th><th>单位</th></tr></thead><tbody>{(mapping.channel_columns ?? []).map((column: string) => <tr key={column}><td>{column}</td><td><input value={channelMetadata[column]?.name ?? column} onChange={(event) => setChannelMetadata((current) => ({ ...current, [column]: { ...current[column], name: event.target.value } }))} /></td><td><select value={channelMetadata[column]?.role ?? "signal"} onChange={(event) => setChannelMetadata((current) => ({ ...current, [column]: { ...current[column], role: event.target.value } }))}><option value="vibration">振动</option><option value="speed">转速 / 键相信号</option><option value="torque">扭矩</option><option value="current">电流</option><option value="temperature">温度</option><option value="signal">其他信号</option></select></td><td><input value={channelMetadata[column]?.unit ?? ""} onChange={(event) => setChannelMetadata((current) => ({ ...current, [column]: { ...current[column], unit: event.target.value } }))} placeholder="g、m/s²、Nm" /></td></tr>)}</tbody></table></div></details>
                   <label>标签列<select value={mapping.label_column ?? ""} onChange={(event) => updateMapping("label_column", event.target.value)}><option value="">无，使用文件名/默认标签</option>{(activeProbeFile?.columns ?? []).map((column) => <option value={column} key={column}>{column}</option>)}</select></label>
                   <div className="param-row"><label>文本分隔符<select value={mapping.delimiter ?? "auto"} onChange={(event) => updateMapping("delimiter", event.target.value === "auto" ? undefined : event.target.value)}><option value="auto">自动探测</option><option value=",">逗号</option><option value=";">分号</option><option value="\t">Tab</option><option value="whitespace">空白</option></select></label><label className="check-item"><input type="checkbox" checked={mapping.has_header !== false} onChange={(event) => updateMapping("has_header", event.target.checked)} />首行是列名</label></div>
                   <label>矩阵方向<select value={mapping.orientation ?? "samples_by_channels"} onChange={(event) => updateMapping("orientation", event.target.value)}><option value="samples_by_channels">每行一个采样点</option><option value="channels_by_samples">每行一个通道</option></select></label>
@@ -693,15 +769,22 @@ function Datasets({ user }: { user: User }) {
                   <mdui-text-field label="没有标签时的默认类别" variant="outlined" value={mapping.default_label ?? ""} onInput={(event) => updateMapping("default_label", (event.target as HTMLInputElement).value)} placeholder="留空则使用文件名" />
                   <label>高级映射 JSON（可选）<textarea rows={7} value={advancedMapping} onChange={(event) => setAdvancedMapping(event.target.value)} placeholder={'例如：{\n  "file_labels": {"run_01.csv": "normal"},\n  "group_id": "machine_01"\n}'} /></label>
                   {activeProbeFile?.preview && <div className="table-scroll"><table><thead><tr>{(activeProbeFile.columns ?? []).map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{activeProbeFile.preview.map((row, index) => <tr key={index}>{row.map((cell, cellIndex) => <td key={cellIndex}>{cell}</td>)}</tr>)}</tbody></table></div>}
+                  <details className="archive-tree"><summary>按文件编辑类别、试验分组及工况 metadata（{selectedFiles.length} 个已选）</summary><div className="table-scroll file-metadata"><table><thead><tr><th>文件</th><th>自动标签</th><th>人工标签</th><th>分组 / 试验 ID</th><th>工况</th><th>严重程度</th><th>转速 RPM</th><th>负载 Nm</th></tr></thead><tbody>{allFiles.filter((item) => selectedFiles.includes(item.file)).map((item) => <tr key={item.file}><td>{item.file}</td>{(["label", "group", "condition", "severity", "speed_rpm", "load_nm"] as const).map((field) => <td key={field}><input aria-label={`${item.file} ${field}`} value={fileMetadata[item.file]?.[field] ?? ""} onChange={(event) => setFileMetadata((current) => ({ ...current, [item.file]: { ...current[item.file], [field]: event.target.value } }))} placeholder={field === "label" ? item.suggested_label || "文件名" : field === "group" ? "同一设备或试验分同组" : "手动标注"} /></td>)}</tr>)}</tbody></table></div></details>
+                  <mdui-button type="button" variant="tonal" onClick={() => void (async () => { try { await makePreview(); } catch (err) { setMessage(err instanceof Error ? err.message : "预览失败"); } })()}>{createElement("mdui-icon-play-arrow", { slot: "icon" })}生成处理预览</mdui-button>
                 </div>
               )}
-              <mdui-button variant="filled" type="submit">
-                {createElement(
-                  mode === "upload" ? "mdui-icon-upload" : "mdui-icon-storage",
-                  { slot: "icon" },
-                )}
-                登记并扫描
-              </mdui-button>
+              {step === 2 && mode === "mounted" && <mdui-button type="button" variant="tonal" onClick={() => void (async () => { try { await makePreview(); } catch (err) { setMessage(err instanceof Error ? err.message : "预览失败"); } })()}>下一步：确认登记</mdui-button>}
+              {step === 3 && <div className="processed-preview">
+                <div className="mapper-toolbar"><b>处理结果确认</b><small>以下内容来自临时规范化结果，确认后才会正式登记。</small></div>
+                {processedPreview ? <>
+                  <div className="stats preview-stats"><Stat label="处理窗口" value={processedPreview.overview.segment_count ?? 0} /><Stat label="信号文件" value={processedPreview.overview.file_count ?? 0} /><Stat label="采样率" value={`${processedPreview.overview.sample_rate_hz ?? 0} Hz`} /><Stat label="通道数" value={processedPreview.overview.channels?.length ?? 0} /></div>
+                  <div className="preview-class-list"><b>类别统计</b>{(processedPreview.overview.classes ?? []).map((item: any) => <span key={item.id}>{item.name}: {item.segments}</span>)}</div>
+                  <div className="table-scroll"><table><thead><tr>{Object.keys(processedPreview.head[0] ?? {}).map((key) => <th key={key}>{key}</th>)}</tr></thead><tbody>{processedPreview.head.map((row, index) => <tr key={index}>{Object.keys(processedPreview.head[0] ?? {}).map((key) => <td key={key}>{row[key]}</td>)}</tr>)}</tbody></table></div>
+                  <div className="table-scroll"><table><thead><tr><th>通道</th><th>角色</th><th>单位</th><th>均值</th><th>标准差</th><th>最小值</th><th>最大值</th></tr></thead><tbody>{processedPreview.signal_stats.map((item) => <tr key={item.channel}><td>{item.channel}</td><td>{item.role}</td><td>{item.unit || "—"}</td><td>{item.mean}</td><td>{item.std}</td><td>{item.min}</td><td>{item.max}</td></tr>)}</tbody></table></div>
+                </> : <Notice>服务器目录登记不经过文件转换，确认名称、版本和路径后即可登记。</Notice>}
+                <div className="wizard-actions"><mdui-button type="button" variant="outlined" onClick={() => setStep(2)}>返回修改</mdui-button><mdui-button variant="filled" type="submit">{createElement("mdui-icon-check", { slot: "icon" })}确认并登记</mdui-button></div>
+              </div>}
+              {step === 1 && mode === "mounted" && <mdui-button type="button" variant="tonal" onClick={() => setStep(2)}>下一步：确认路径</mdui-button>}
               {message && (
                 <Notice tone={message.includes("失败") ? "error" : "success"}>
                   {message}
@@ -715,7 +798,6 @@ function Datasets({ user }: { user: User }) {
           </Panel>
         )}
       </div>
-      {selected && detail.data && <DatasetDetail dataset={detail.data} />}
     </section>
   );
 }

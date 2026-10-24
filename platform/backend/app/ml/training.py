@@ -60,7 +60,7 @@ def dataset_for_config(config: dict[str, Any]):
 def split_rows(rows, strategy: str = "file_temporal", seed: int = 0):
     grouped: dict[str, list] = {}
     for row in rows:
-        grouped.setdefault(row["file"], []).append(row)
+        grouped.setdefault(row.get("group_id") or row["file"], []).append(row)
     if strategy == "random_grouped":
         files = sorted(grouped)
         if len(files) < 2:

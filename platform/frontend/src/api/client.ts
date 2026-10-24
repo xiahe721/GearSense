@@ -108,6 +108,9 @@ export type DatasetProbe = {
   root: string;
   file_count: number;
   supported_suffixes: string[];
+  tree: Array<{ path: string; type: "file" | "directory"; size_bytes: number; supported: boolean | null }>;
+  tree_file_count: number;
+  hints: Array<{ id: string; name: string; confidence: number; sample_rate_hz?: number; channels?: string[]; fault_tokens?: string[] }>;
   files: Array<{
     file: string;
     kind: string;
@@ -118,10 +121,23 @@ export type DatasetProbe = {
     preview?: string[][];
     shape?: number[];
     error?: string;
+    suggested_label?: string;
+    suggested_metadata?: Record<string, string>;
   }>;
 };
 export async function probeUpload(uploadId: string) {
   return request<DatasetProbe>(`/api/v1/datasets/upload-sessions/${uploadId}/probe`, { method: "POST" });
+}
+export type DatasetPreview = {
+  overview: Record<string, any>;
+  head: Array<Record<string, string>>;
+  signal_stats: Array<{ channel: string; role: string; unit: string; mean: number; std: number; min: number; max: number }>;
+};
+export async function previewUpload(uploadId: string, mapping: Record<string, unknown>) {
+  return request<DatasetPreview>(`/api/v1/datasets/upload-sessions/${uploadId}/preview`, {
+    method: "POST",
+    body: JSON.stringify({ mapping }),
+  });
 }
 export async function completeUpload(
   uploadId: string,

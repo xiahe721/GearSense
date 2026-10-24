@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import csv
+import itertools
 import re
+import tempfile
+import zipfile
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -37,10 +40,11 @@ def _delimiter(text: str, suffix: str, override: str | None = None) -> str | Non
 
 
 def _read_table(path: Path, max_rows: int = 5000, mapping: dict[str, Any] | None = None) -> tuple[list[str], list[list[str]]]:
-    text = path.read_text(encoding="utf-8-sig", errors="replace")
-    lines = [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    with path.open("r", encoding="utf-8-sig", errors="replace") as handle:
+        lines = [line for line in itertools.islice(handle, max_rows + 100) if line.strip() and not line.lstrip().startswith("#")]
     if not lines:
         return [], []
+    text = "".join(lines)
     mapping = mapping or {}
     delimiter = _delimiter(text, path.suffix.lower(), mapping.get("delimiter"))
     if delimiter is None:
@@ -113,8 +117,50 @@ def _numeric_columns(headers: list[str], rows: list[list[str]]) -> list[str]:
     return columns
 
 
-def probe_path(path: Path) -> dict[str, Any]:
-    files = [path] if path.is_file() else sorted(item for item in path.rglob("*") if item.is_file() and item.suffix.lower() in SUPPORTED_SUFFIXES)
+def _suggest_label(filename: str) -> str:
+    value = filename.lower()
+    rules = [
+        (r"teeth[_ -]?break[_ -]?and[_ -]?bearing[_ -]?(?:outer|inner)", None),
+        (r"gear[_ -]?pitting", "gear_pitting"),
+        (r"gear[_ -]?wear", "gear_wear"),
+        (r"miss[_ -]?teeth|missing[_ -]?teeth", "miss_teeth"),
+        (r"teeth[_ -]?break", "teeth_break"),
+        (r"teeth[_ -]?crack", "teeth_crack"),
+        (r"bearing[_ -]?inner", "bearing_inner"),
+        (r"bearing[_ -]?outer", "bearing_outer"),
+        (r"pitting", "gear_pitting"),
+        (r"wear", "gear_wear"),
+        (r"tooth[_ -]?break|broken[_ -]?tooth", "teeth_break"),
+        (r"inner[_ -]?race", "inner_race"),
+        (r"outer[_ -]?race", "outer_race"),
+        (r"healthy|normal|health", "normal"),
+    ]
+    for pattern, label in rules:
+        if re.search(pattern, value):
+            if label is not None:
+                return label
+            return re.search(r"teeth[_ -]?break[_ -]?and[_ -]?bearing[_ -]?(?:outer|inner)", value).group(0).replace("-", "_").replace(" ", "_")
+    return ""
+
+
+def _suggest_metadata(filename: str) -> dict[str, str]:
+    lower = filename.lower()
+    result: dict[str, str] = {}
+    mode = re.search(r"(?:^|_)(speed|torque)_circulation(?:_|$)", lower)
+    severity = re.search(r"_([lmh])_(?:speed|torque)_", lower)
+    rpm = re.search(r"(\d+)rpm", lower)
+    load = re.search(r"(\d+)nm", lower)
+    if mode: result["condition"] = mode.group(1) + "_circulation"
+    if severity: result["severity"] = severity.group(1).upper()
+    if rpm: result["speed_rpm"] = rpm.group(1)
+    if load: result["load_nm"] = load.group(1)
+    return result
+
+
+def probe_path(path: Path, dataset_name: str = "") -> dict[str, Any]:
+    if path.is_file() and path.suffix.lower() == ".zip":
+        return probe_zip(path)
+    files = [path] if path.is_file() else sorted(item for item in path.rglob("*") if item.is_file() and item.suffix.lower() in SUPPORTED_SUFFIXES and not item.relative_to(path).as_posix().startswith("__MACOSX/") and not item.name.startswith("._"))
     result: list[dict[str, Any]] = []
     for item in files:
         relative = item.name if path.is_file() else str(item.relative_to(path))
@@ -122,15 +168,71 @@ def probe_path(path: Path) -> dict[str, Any]:
         entry: dict[str, Any] = {"file": relative, "kind": suffix.lstrip("."), "size_bytes": item.stat().st_size}
         try:
             if suffix in TEXT_SUFFIXES:
-                headers, rows = _read_table(item)
+                headers, rows = _read_table(item, max_rows=5)
                 entry.update({"rows": len(rows), "columns": headers, "numeric_columns": _numeric_columns(headers, rows), "preview": rows[:5]})
             else:
                 array = _array(item)
                 entry.update({"shape": list(array.shape), "dtype": str(array.dtype), "numeric_columns": [f"column_{i}" for i in range(array.shape[-1] if array.ndim > 1 else 1)]})
         except Exception as exc:
             entry["error"] = str(exc)
+        entry["suggested_label"] = _suggest_label(relative)
+        entry["suggested_metadata"] = _suggest_metadata(relative)
         result.append(entry)
-    return {"files": result, "supported_suffixes": sorted(SUPPORTED_SUFFIXES), "file_count": len(result)}
+    tree = []
+    if path.is_dir():
+        for item in sorted(path.rglob("*")):
+            rel = str(item.relative_to(path))
+            tree.append({"path": rel, "type": "directory" if item.is_dir() else "file", "size_bytes": item.stat().st_size if item.is_file() else 0, "supported": item.suffix.lower() in SUPPORTED_SUFFIXES if item.is_file() else None})
+    else:
+        tree.append({"path": path.name, "type": "file", "size_bytes": path.stat().st_size, "supported": path.suffix.lower() in SUPPORTED_SUFFIXES})
+    hints = []
+    haystack = " ".join([dataset_name, str(path), *(entry["file"] for entry in result)]).lower()
+    if "mcc5" in haystack or "mcc-thu" in haystack:
+        hints = [{"id": "mcc5_thu_gearbox", "name": "MCC5-THU Gearbox Benchmark", "confidence": 0.9, "sample_rate_hz": 12800, "channels": ["speed", "torque", "motor_x", "motor_y", "motor_z", "gearbox_x", "gearbox_y", "gearbox_z"], "fault_tokens": ["gear_pitting", "gear_wear", "teeth_break", "teeth_crack", "inner_race", "outer_race"]}]
+    return {"files": result, "tree": tree, "supported_suffixes": sorted(SUPPORTED_SUFFIXES), "file_count": len(result), "tree_file_count": sum(entry["type"] == "file" for entry in tree), "hints": hints}
+
+
+def probe_zip(path: Path, dataset_name: str = "") -> dict[str, Any]:
+    result: list[dict[str, Any]] = []
+    tree: list[dict[str, Any]] = []
+    with zipfile.ZipFile(path) as archive:
+        infos = archive.infolist()
+        for info in infos:
+            name = info.filename.rstrip("/")
+            if not name:
+                continue
+            is_dir = info.is_dir()
+            suffix = Path(name).suffix.lower()
+            tree.append({"path": info.filename, "type": "directory" if is_dir else "file", "size_bytes": info.file_size, "supported": suffix in SUPPORTED_SUFFIXES if not is_dir else None})
+            if is_dir or suffix not in SUPPORTED_SUFFIXES or name.startswith("__MACOSX/") or Path(name).name.startswith("._"):
+                continue
+            entry: dict[str, Any] = {"file": name, "kind": suffix.lstrip("."), "size_bytes": info.file_size}
+            try:
+                if suffix in TEXT_SUFFIXES:
+                    with archive.open(info) as stream:
+                        text = stream.read(256 * 1024).decode("utf-8-sig", errors="replace")
+                    lines = [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+                    if lines:
+                        delimiter = _delimiter(text, suffix)
+                        rows = [re.split(r"\s+", line.strip()) for line in lines[:6]] if delimiter is None else list(csv.reader(lines[:6], delimiter=delimiter))
+                        rows = [[cell.strip() for cell in row] for row in rows if row]
+                        numeric_first = sum(_as_float(cell) is not None for cell in rows[0]) if rows else 0
+                        has_header = numeric_first < max(1, len(rows[0]) // 2) if rows else False
+                        headers = [cell or f"column_{i}" for i, cell in enumerate(rows[0])] if has_header else [f"column_{i}" for i in range(len(rows[0]))]
+                        samples = rows[1:6] if has_header else rows[:5]
+                        entry.update({"rows": None, "columns": headers, "numeric_columns": _numeric_columns(headers, samples), "preview": samples, "has_header": has_header})
+                else:
+                    entry.update({"shape": None, "dtype": "deferred", "numeric_columns": []})
+            except Exception as exc:
+                entry["error"] = str(exc)
+            entry["suggested_label"] = _suggest_label(name)
+            entry["suggested_metadata"] = _suggest_metadata(name)
+            result.append(entry)
+    haystack = (dataset_name + " " + path.name + " " + " ".join(item["file"] for item in result)).lower()
+    hints = []
+    if "mcc5" in haystack or "mcc-thu" in haystack or any("circulation" in item["file"].lower() for item in result):
+        hints = [{"id": "mcc5_thu_gearbox", "name": "MCC5-THU Gearbox Benchmark", "confidence": 0.98, "sample_rate_hz": 12800, "channels": ["speed", "torque", "motor_x", "motor_y", "motor_z", "gearbox_x", "gearbox_y", "gearbox_z"], "fault_tokens": ["health", "gear_pitting", "gear_wear", "miss_teeth", "teeth_break", "teeth_crack", "teeth_break_and_bearing_inner", "teeth_break_and_bearing_outer"]}]
+    return {"files": result, "tree": tree, "supported_suffixes": sorted(SUPPORTED_SUFFIXES), "file_count": len(result), "tree_file_count": sum(item["type"] == "file" for item in tree), "hints": hints}
 
 
 def _resolve_columns(headers: list[str], configured: list[Any] | None) -> list[int]:
@@ -148,13 +250,35 @@ def _resolve_columns(headers: list[str], configured: list[Any] | None) -> list[i
 def _load_source(path: Path, mapping: dict[str, Any]) -> tuple[np.ndarray, list[str] | None, list[str]]:
     suffix = path.suffix.lower()
     if suffix in TEXT_SUFFIXES:
-        headers, rows = _read_table(path, max_rows=10_000_000, mapping=mapping)
+        headers, _ = _read_table(path, max_rows=6, mapping=mapping)
         channel_indices = _resolve_columns(headers, mapping.get("channel_columns"))
         if not channel_indices:
             channel_indices = [index for index in range(len(headers)) if headers[index] not in {mapping.get("label_column"), mapping.get("time_column")}]
-        matrix = np.asarray([[float(row[index]) for index in channel_indices] for row in rows if all(index < len(row) and _as_float(row[index]) is not None for index in channel_indices)], dtype=np.float32)
         label_index = headers.index(mapping["label_column"]) if mapping.get("label_column") in headers else None
-        labels = [rows[index][label_index] for index in range(len(rows)) if label_index is not None and label_index < len(rows[index]) and all(_as_float(rows[index][column]) is not None for column in channel_indices)] if label_index is not None else None
+        with path.open(encoding="utf-8-sig", errors="replace") as header_stream:
+            sample_text = "".join(itertools.islice(header_stream, 8))
+        delimiter = _delimiter(sample_text, suffix, mapping.get("delimiter"))
+        has_header = mapping.get("has_header")
+        if has_header is None:
+            has_header = bool(headers and headers[0] != "column_0")
+        try:
+            matrix = np.loadtxt(path, delimiter=delimiter, skiprows=int(bool(has_header)), usecols=channel_indices, dtype=np.float32, ndmin=2, comments="#", encoding="utf-8-sig")
+        except (ValueError, IndexError):
+            _, rows = _read_table(path, max_rows=10_000_000, mapping=mapping)
+            matrix = np.asarray([[float(row[index]) for index in channel_indices] for row in rows if all(index < len(row) and _as_float(row[index]) is not None for index in channel_indices)], dtype=np.float32)
+        labels = None
+        if label_index is not None:
+            labels = []
+            with path.open(encoding="utf-8-sig", newline="", errors="replace") as handle:
+                if delimiter is None:
+                    source_rows = (re.split(r"\s+", line.strip()) for line in handle if line.strip() and not line.lstrip().startswith("#"))
+                else:
+                    source_rows = csv.reader((line for line in handle if line.strip() and not line.lstrip().startswith("#")), delimiter=delimiter)
+                if has_header:
+                    next(source_rows, None)
+                for row in source_rows:
+                    if label_index < len(row) and all(index < len(row) and _as_float(row[index]) is not None for index in channel_indices):
+                        labels.append(row[label_index].strip())
         return matrix, labels, [headers[index] for index in channel_indices]
     array = _array(path)
     if array.ndim == 1:
@@ -170,35 +294,81 @@ def build_normalized_dataset(source: Path, output: Path, mapping: dict[str, Any]
     output.mkdir(parents=True, exist_ok=True)
     signals = output / "signals"
     signals.mkdir(exist_ok=True)
-    candidates = [source] if source.is_file() else sorted(item for item in source.rglob("*") if item.is_file() and item.suffix.lower() in SUPPORTED_SUFFIXES)
-    selected = set(mapping.get("files") or [item.name if source.is_file() else str(item.relative_to(source)) for item in candidates])
+    is_zip = source.is_file() and source.suffix.lower() == ".zip"
+    if is_zip:
+        with zipfile.ZipFile(source) as archive:
+            candidates = [item.filename for item in archive.infolist() if not item.is_dir() and Path(item.filename).suffix.lower() in SUPPORTED_SUFFIXES and not item.filename.startswith("__MACOSX/") and not Path(item.filename).name.startswith("._")]
+    else:
+        candidates = [source] if source.is_file() else sorted(item for item in source.rglob("*") if item.is_file() and item.suffix.lower() in SUPPORTED_SUFFIXES and not item.relative_to(source).as_posix().startswith("__MACOSX/") and not item.name.startswith("._"))
+    selected = set(mapping.get("files") or [item.name if isinstance(item, Path) and source.is_file() else str(item.relative_to(source)) if isinstance(item, Path) else item for item in candidates])
     window = max(1, int(mapping.get("window_length", 2048)))
     hop = max(1, int(mapping.get("hop_length", window)))
     sample_rate = float(mapping.get("sample_rate_hz") or 1)
     file_labels = mapping.get("file_labels") or {}
+    file_groups = mapping.get("file_groups") or {}
+    file_metadata = mapping.get("file_metadata") or {}
+    configured_channel_metadata = mapping.get("channel_metadata") or {}
+    label_rules = mapping.get("label_rules") or []
+    label_regex = mapping.get("label_regex")
+    group_regex = mapping.get("group_regex")
     records: list[dict[str, Any]] = []
     channel_names: list[str] = []
     for item in candidates:
-        relative = item.name if source.is_file() else str(item.relative_to(source))
+        relative = item if isinstance(item, str) else item.name if source.is_file() else str(item.relative_to(source))
         if relative not in selected:
             continue
-        matrix, labels, names = _load_source(item, mapping)
+        if is_zip:
+            with zipfile.ZipFile(source) as archive:
+                info = archive.getinfo(relative)
+                with archive.open(info) as incoming, tempfile.NamedTemporaryFile(suffix=Path(relative).suffix, dir=output, delete=False) as temporary:
+                    temporary.write(incoming.read())
+                    temp_path = Path(temporary.name)
+            try:
+                matrix, labels, names = _load_source(temp_path, mapping)
+            finally:
+                temp_path.unlink(missing_ok=True)
+        else:
+            matrix, labels, names = _load_source(item, mapping)
         if matrix.ndim != 2 or matrix.shape[1] == 0 or matrix.shape[0] < window:
             continue
         channel_names = channel_names or names
-        output_name = f"{len(records):05d}_{item.stem}.npy"
+        stem = Path(relative).stem
+        output_name = f"{len(records):05d}_{stem}.npy"
         np.save(signals / output_name, matrix.astype(np.float32, copy=False))
-        default_label = str(file_labels.get(relative) or mapping.get("default_label") or item.stem)
+        metadata = file_metadata.get(relative, {})
+        default_label = file_labels.get(relative) or metadata.get("label") or mapping.get("default_label") or _suggest_label(relative) or stem
+        for rule in label_rules:
+            if re.search(str(rule.get("pattern", "")), relative, flags=re.IGNORECASE):
+                default_label = rule.get("label") or default_label
+        if label_regex:
+            match = re.search(str(label_regex), relative, flags=re.IGNORECASE)
+            if match:
+                default_label = match.groupdict().get("label") or (match.group(1) if match.groups() else match.group(0))
+        group_id = file_groups.get(relative) or metadata.get("group") or mapping.get("group_id") or stem
+        if group_regex:
+            match = re.search(str(group_regex), relative, flags=re.IGNORECASE)
+            if match:
+                group_id = match.groupdict().get("group") or (match.group(1) if match.groups() else match.group(0))
         for start in range(0, matrix.shape[0] - window + 1, hop):
             label = default_label
             if labels:
                 values = labels[start:start + window]
                 label = Counter(values).most_common(1)[0][0] if values else default_label
-            records.append({"file": output_name, "cls": str(label), "cls_cn": str(label), "start": start, "length": window, "group_id": str(mapping.get("group_id") or item.stem), "sample_rate_hz": sample_rate})
+            records.append({"file": output_name, "cls": str(label), "cls_cn": str(label), "start": start, "length": window, "group_id": str(group_id), "sample_rate_hz": sample_rate, **{f"meta_{key}": str(value) for key, value in metadata.items() if key not in {"label", "group"}}})
     if not records:
         raise ValueError("没有生成有效窗口，请检查通道映射、窗口长度和文件内容")
     with (output / "segments.csv").open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(records[0]))
         writer.writeheader()
         writer.writerows(records)
-    return {"format": "gearsense_normalized_v2", "sample_rate_hz": sample_rate, "window": window, "hop_length": hop, "channels": [{"id": f"ch_{i}", "name": name, "role": "signal"} for i, name in enumerate(channel_names)], "segment_count": len(records), "file_count": len({record["file"] for record in records}), "classes": [{"id": label, "name": label, "segments": sum(record["cls"] == label for record in records)} for label in sorted({record["cls"] for record in records})], "validation": {"status": "validated", "errors": []}}
+    channel_descriptions = []
+    for index, source_name in enumerate(channel_names):
+        configured = configured_channel_metadata.get(source_name, {})
+        channel_descriptions.append({
+            "id": f"ch_{index}",
+            "name": configured.get("name") or source_name,
+            "source_column": source_name,
+            "role": configured.get("role") or "signal",
+            "unit": configured.get("unit") or "",
+        })
+    return {"format": "gearsense_normalized_v2", "sample_rate_hz": sample_rate, "window": window, "hop_length": hop, "channels": channel_descriptions, "segment_count": len(records), "file_count": len({record["file"] for record in records}), "classes": [{"id": label, "name": label, "segments": sum(record["cls"] == label for record in records)} for label in sorted({record["cls"] for record in records})], "validation": {"status": "validated", "errors": []}}
