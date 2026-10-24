@@ -26,3 +26,31 @@ split in the dataset manifest. Training can use either this temporal split or
 the deterministic file-grouped random split from the workflow builder. The same
 directory can be registered directly by an administrator through the mounted-path
 import flow.
+
+## Browser mapping import
+
+The web importer also accepts a ZIP containing CSV, whitespace-delimited TXT,
+MATLAB `.m` numeric matrices, NPY, NPZ, or MAT files. After upload, the probe
+step shows columns, numeric candidates, dimensions, and sample rows. The user
+selects signal columns, an optional label column, sampling rate, window length,
+hop length, and default labels. The server then writes the same normalized
+`segments.csv` and `signals/*.npy` layout, so training and preview do not
+depend on the original file format.
+
+The mapping sent by the browser has this shape:
+
+```json
+{
+  "files": ["run_01.csv"],
+  "channel_columns": ["acc_x", "acc_y", "acc_z"],
+  "label_column": "fault",
+  "sample_rate_hz": 25600,
+  "window_length": 2048,
+  "hop_length": 1024,
+  "default_label": "normal"
+}
+```
+
+For array files without a label column, the importer uses `default_label` or
+the source filename as the class label. MATLAB `.m` files are accepted when
+they contain a numeric matrix literal such as `data = [ ... ];`.

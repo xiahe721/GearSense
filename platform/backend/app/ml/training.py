@@ -60,7 +60,7 @@ def dataset_for_config(config: dict[str, Any]):
 def split_rows(rows, strategy: str = "file_temporal", seed: int = 0):
     grouped: dict[str, list] = {}
     for row in rows:
-        grouped.setdefault(row["file"], []).append(row)
+        grouped.setdefault(row.get("group_id") or row["file"], []).append(row)
     if strategy == "random_grouped":
         files = sorted(grouped)
         if len(files) < 2:
@@ -86,6 +86,30 @@ def split_rows(rows, strategy: str = "file_temporal", seed: int = 0):
             output.append({**row, "split": split, "cv_fold": min(int(pos * 5 / max(train, 1)), 4) if split == "train" else -1})
     return output
 
+def signal_path(root: Path, filename: str) -> Path:
+    name = filename if str(filename).endswith(".npy") else f"{filename}.npy"
+    candidate = root / "signals" / name
+    return candidate if candidate.exists() else root / name
+
+def generic_feature_names(channel_count: int) -> list[str]:
+    return [f"{prefix}_ch_{channel}" for channel in range(channel_count) for prefix in ("mean", "std", "rms", "kurtosis", "crest", "dom_freq", "spec_entropy")]
+
+def generic_features(segment: np.ndarray, sample_rate: float) -> np.ndarray:
+    values: list[float] = []
+    for channel in range(segment.shape[1]):
+        x = np.asarray(segment[:, channel], dtype=np.float64)
+        centered = x - x.mean()
+        variance = float((centered * centered).mean())
+        rms = float(np.sqrt((x * x).mean()))
+        kurtosis = float((centered ** 4).mean() / max(variance * variance, 1e-30) - 3.0)
+        crest = float(np.abs(x).max() / rms) if rms > 0 else 0.0
+        spectrum = np.abs(np.fft.rfft(centered * np.hanning(x.size))) ** 2
+        frequencies = np.fft.rfftfreq(x.size, 1 / max(sample_rate, 1.0))
+        probability = spectrum / max(float(spectrum.sum()), 1e-30)
+        nonzero = probability[probability > 0]
+        values.extend([float(x.mean()), float(centered.std()), rms, kurtosis, crest, float(frequencies[int(np.argmax(spectrum))]), float(-(nonzero * np.log(nonzero)).sum())])
+    return np.asarray(values, dtype=np.float64)
+
 
 def preprocess_segment(segment: np.ndarray, mode: str = "dataset_default") -> np.ndarray:
     """Apply the preprocessing choices exposed by the workflow builder."""
@@ -106,6 +130,8 @@ def preprocess_segment(segment: np.ndarray, mode: str = "dataset_default") -> np
 
 def select_features(matrix, names, mode, groups, channels):
     if mode == "compact":
+        if len(names) != 17:
+            return matrix, names
         indices = []
         if "channel_std" in groups: indices += list(range(0, 8))
         if "impulse" in groups: indices += list(range(8, 12))
@@ -115,6 +141,8 @@ def select_features(matrix, names, mode, groups, channels):
     short = ["Ch1电机", "Ch2行星x", "Ch3行星y", "Ch4行星z", "Ch5扭矩", "Ch6减速x", "Ch7减速y", "Ch8减速z"]
     wanted = {short[i] for i in channels} if channels else set(short)
     indices = [i for i, name in enumerate(names) if any(name.startswith(prefix) for group in groups for prefix in prefixes.get(group, ())) and any(name.endswith(channel) for channel in wanted)]
+    if not indices:
+        return matrix, names
     return matrix[:, indices], [names[i] for i in indices]
 
 def train_ml(config: dict[str, Any], artifact_dir: Path, progress: Callable[[int, str], None], cancel: threading.Event) -> dict:
@@ -131,7 +159,10 @@ def train_ml(config: dict[str, Any], artifact_dir: Path, progress: Callable[[int
     definition, raw_rows, root = dataset_for_config(config)
     rows = split_rows(raw_rows, config.get("split_strategy", "file_temporal"), int(config.get("seed", 0)))
     mode = config.get("feature_mode", "compact")
-    names = build_feature_names() if mode == "compact" else rich_feature_names()
+    first_signal = np.load(signal_path(root, rows[0]["file"]), mmap_mode="r")
+    channel_count = int(first_signal.shape[1]) if first_signal.ndim > 1 else 1
+    generic = channel_count != 8
+    names = generic_feature_names(channel_count) if generic else (build_feature_names() if mode == "compact" else rich_feature_names())
     preprocessing = config.get("preprocessing", "dataset_default")
     cache_key = config.get("dataset_version_id", definition["id"])
     cache = settings.data_root / "cache" / f"{cache_key}_{mode}_{preprocessing}.npy"
@@ -145,13 +176,11 @@ def train_ml(config: dict[str, Any], artifact_dir: Path, progress: Callable[[int
         for index, row in enumerate(rows): grouped.setdefault(row["file"], []).append((index, row))
         for number, (filename, values) in enumerate(sorted(grouped.items()), 1):
             if cancel.is_set(): raise RuntimeError("任务已取消")
-            signal_name = filename if str(filename).endswith(".npy") else f"{filename}.npy"
-            signal_path = root / "signals" / signal_name
-            if not signal_path.exists(): signal_path = root / signal_name
-            signal = np.load(signal_path, mmap_mode="r")
+            signal = np.load(signal_path(root, filename), mmap_mode="r")
             for index, row in values:
                 segment = preprocess_segment(np.asarray(signal[int(row["start"]): int(row["start"]) + int(row["length"])]), preprocessing)
-                matrix[index] = seg_features(segment) if mode == "compact" else window_features(segment)
+                sample_rate = float(row.get("sample_rate_hz") or config.get("sample_rate_hz") or 5120)
+                matrix[index] = generic_features(segment, sample_rate) if generic else (seg_features(segment) if mode == "compact" else window_features(segment, sample_rate))
             progress(8 + int(17 * number / max(len(grouped), 1)), f"构造{mode}特征")
         np.save(cache, matrix)
     labels = sorted({row["cls"] for row in rows})
@@ -203,14 +232,16 @@ def train_cnn(config: dict[str, Any], artifact_dir: Path, progress: Callable[[in
             selected.extend(candidates[:quota])
     selected = sorted(set(selected))
     if not selected or len(labels) < 2: raise ValueError("CNN 训练至少需要两个类别和可用样本")
-    channels = config.get("channels") or [5, 6, 7]
-    raw = np.zeros((len(selected), int(rows[0]["length"]), 8), dtype=np.float32)
+    first_signal = np.load(signal_path(root, rows[0]["file"]), mmap_mode="r")
+    channel_count = int(first_signal.shape[1]) if first_signal.ndim > 1 else 1
+    channels = [int(channel) for channel in (config.get("channels") or list(range(channel_count))) if int(channel) < channel_count]
+    if not channels:
+        channels = list(range(channel_count))
+    raw = np.zeros((len(selected), int(rows[0]["length"]), channel_count), dtype=np.float32)
     y = np.zeros(len(selected), dtype=np.int64)
     for pos, index in enumerate(selected):
-        row = rows[index]; filename = row["file"] if str(row["file"]).endswith(".npy") else f"{row['file']}.npy"
-        signal_path = root / "signals" / filename
-        if not signal_path.exists(): signal_path = root / filename
-        signal = np.load(signal_path, mmap_mode="r")
+        row = rows[index]
+        signal = np.load(signal_path(root, row["file"]), mmap_mode="r")
         raw[pos] = preprocess_segment(signal[int(row["start"]):int(row["start"]) + int(row["length"])], config.get("preprocessing", "dataset_default"))
         y[pos] = labels.index(row["cls"])
     progress(28, "生成 CWT 尺度图")

@@ -103,12 +103,48 @@ export async function uploadFile(uploadUrl: string, file: File) {
   body.append("file", file);
   return request(uploadUrl, { method: "PUT", body });
 }
+export type DatasetProbe = {
+  upload_id: string;
+  root: string;
+  file_count: number;
+  supported_suffixes: string[];
+  tree: Array<{ path: string; type: "file" | "directory"; size_bytes: number; supported: boolean | null }>;
+  tree_file_count: number;
+  hints: Array<{ id: string; name: string; confidence: number; sample_rate_hz?: number; channels?: string[]; fault_tokens?: string[] }>;
+  files: Array<{
+    file: string;
+    kind: string;
+    size_bytes: number;
+    rows?: number;
+    columns?: string[];
+    numeric_columns?: string[];
+    preview?: string[][];
+    shape?: number[];
+    error?: string;
+    suggested_label?: string;
+    suggested_metadata?: Record<string, string>;
+  }>;
+};
+export async function probeUpload(uploadId: string) {
+  return request<DatasetProbe>(`/api/v1/datasets/upload-sessions/${uploadId}/probe`, { method: "POST" });
+}
+export type DatasetPreview = {
+  overview: Record<string, any>;
+  head: Array<Record<string, string>>;
+  signal_stats: Array<{ channel: string; role: string; unit: string; mean: number; std: number; min: number; max: number }>;
+};
+export async function previewUpload(uploadId: string, mapping: Record<string, unknown>) {
+  return request<DatasetPreview>(`/api/v1/datasets/upload-sessions/${uploadId}/preview`, {
+    method: "POST",
+    body: JSON.stringify({ mapping }),
+  });
+}
 export async function completeUpload(
   uploadId: string,
-  payload: { dataset_id: string; version: string; name: string },
+  payload: { dataset_id: string; version: string; name: string; mapping?: Record<string, unknown> },
 ) {
   const safePayload = uploadMetadataSchema.parse(payload);
-  const query = new URLSearchParams(safePayload).toString();
+  const query = new URLSearchParams({ ...safePayload, ...(payload.mapping ? { mapping: JSON.stringify(payload.mapping) } : {}) }).toString();
   return request<Dataset>(
     `/api/v1/datasets/upload-sessions/${uploadId}/complete?${query}`,
     { method: "POST" },

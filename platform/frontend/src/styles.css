@@ -152,6 +152,79 @@ mdui-dropdown mdui-menu {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px;
 }
+.dataset-page-layout {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+}
+.dataset-page-layout > .panel {
+  min-width: 0;
+}
+.dataset-page-layout .form {
+  max-width: none;
+  min-width: 0;
+}
+.wizard-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0 0 20px;
+}
+.wizard-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 10px 14px;
+  border: 1px solid rgb(var(--mdui-color-outline-variant));
+  border-radius: var(--mdui-shape-corner-small);
+  color: rgb(var(--mdui-color-on-surface-variant));
+  background: rgb(var(--mdui-color-surface-container-low));
+}
+.wizard-step span {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: rgb(var(--mdui-color-surface-container-high));
+  font-size: 0.8rem;
+}
+.wizard-step.active {
+  border-color: rgb(var(--mdui-color-primary));
+  color: rgb(var(--mdui-color-on-surface));
+}
+.wizard-step.active span,
+.wizard-step.done span {
+  background: rgb(var(--mdui-color-primary));
+  color: rgb(var(--mdui-color-on-primary));
+}
+.processed-preview {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid rgb(var(--mdui-color-primary));
+  border-radius: var(--mdui-shape-corner-small);
+  background: rgb(var(--mdui-color-surface-container-low));
+}
+.preview-stats {
+  margin: 0;
+}
+.preview-class-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  color: rgb(var(--mdui-color-on-surface-variant));
+}
+.preview-class-list b {
+  color: rgb(var(--mdui-color-on-surface));
+}
+.wizard-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
 [classname~="panel"] {
   display: block;
   padding: 20px;
@@ -272,6 +345,7 @@ mdui-dropdown mdui-menu {
   display: grid;
   gap: 16px;
   max-width: 720px;
+  min-width: 0;
 }
 .form label {
   display: grid;
@@ -340,6 +414,86 @@ mdui-checkbox[classname~="check-item"]::part(label) {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
+}
+.dataset-mapper {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid rgb(var(--mdui-color-outline-variant));
+  border-radius: var(--mdui-shape-corner-small);
+  background: rgb(var(--mdui-color-surface-container-low));
+}
+.mapper-toolbar {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: baseline;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.dataset-mapper select {
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 10px;
+  border: 1px solid rgb(var(--mdui-color-outline));
+  border-radius: var(--mdui-shape-corner-extra-small);
+  background: rgb(var(--mdui-color-surface));
+  color: rgb(var(--mdui-color-on-surface));
+}
+.dataset-mapper select[multiple] {
+  min-height: 112px;
+}
+.dataset-mapper textarea {
+  width: 100%;
+  min-height: 140px;
+  box-sizing: border-box;
+  padding: 10px;
+  resize: vertical;
+  border: 1px solid rgb(var(--mdui-color-outline));
+  border-radius: var(--mdui-shape-corner-extra-small);
+  background: rgb(var(--mdui-color-surface));
+  color: rgb(var(--mdui-color-on-surface));
+  font: 0.8rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.table-scroll {
+  max-width: 100%;
+  min-width: 0;
+  width: 100%;
+  overflow: auto;
+  overscroll-behavior-inline: contain;
+  border: 1px solid rgb(var(--mdui-color-outline-variant));
+}
+.file-metadata {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.file-metadata table {
+  min-width: 1280px;
+}
+.file-metadata th:first-child,
+.file-metadata td:first-child {
+  min-width: 320px;
+}
+.file-metadata input,
+.file-metadata select {
+  min-width: 140px;
+}
+.table-scroll table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+.table-scroll th,
+.table-scroll td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid rgb(var(--mdui-color-outline-variant));
+}
+.table-scroll th {
+  background: rgb(var(--mdui-color-surface-container));
+  font-weight: 600;
 }
 .segmented {
   display: flex;
@@ -635,6 +789,12 @@ mdui-select[classname~="role-select"] {
   }
   .param-row {
     grid-template-columns: 1fr;
+  }
+  .wizard-steps {
+    grid-template-columns: 1fr;
+  }
+  .wizard-actions {
+    flex-direction: column-reverse;
   }
   .segmented {
     display: grid;

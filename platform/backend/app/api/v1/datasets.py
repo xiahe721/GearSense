@@ -1,6 +1,7 @@
 from __future__ import annotations
 import csv
 import json
+import tempfile
 import uuid
 import zipfile
 from pathlib import Path
@@ -13,6 +14,7 @@ from app.auth.dependencies import current_user, require_roles
 from app.config import settings
 from app.db.models import DatasetVersion, User
 from app.db.session import get_db
+from app.datasets.adapters import build_normalized_dataset, probe_path, probe_zip
 from app.ml.features import CLASS_CN
 from app.ml.training import CHANNELS, FEATURE_MODES, MODEL_DEFS, dataset_root, legacy_dataset, split_rows
 from app.schemas.api import DatasetImportRequest
@@ -73,6 +75,34 @@ def _session(upload_id: str) -> tuple[Path, dict]:
     if not file.exists(): raise HTTPException(404, "上传会话不存在")
     return directory, json.loads(file.read_text(encoding="utf-8"))
 
+def _prepare_upload(upload_id: str) -> tuple[Path, dict, Path]:
+    directory, session = _session(upload_id)
+    uploaded = Path(session["path"]) if session.get("mode") != "object" else directory / session["filename"]
+    if session.get("mode") == "object" and not uploaded.exists():
+        download_object(session["key"], uploaded)
+    if not uploaded.exists():
+        raise HTTPException(400, "上传文件不存在")
+    if uploaded.suffix.lower() != ".zip":
+        return directory, session, uploaded
+    with zipfile.ZipFile(uploaded) as archive:
+        names = [name.replace("\\", "/").lower() for name in archive.namelist()]
+    has_segments = any(name.endswith("/segments.csv") or name == "segments.csv" for name in names)
+    has_signals = any("/signals/" in name and name.endswith(".npy") for name in names)
+    if not (has_segments and has_signals):
+        return directory, session, uploaded
+    extract_root = directory / "dataset"
+    if not extract_root.exists():
+        extract_root.mkdir(exist_ok=True)
+        with zipfile.ZipFile(uploaded) as archive:
+            for member in archive.infolist():
+                target = (extract_root / member.filename).resolve()
+                if not str(target).startswith(str(extract_root.resolve()) + "/"):
+                    raise HTTPException(400, "压缩包包含非法路径")
+            archive.extractall(extract_root)
+    roots = [p for p in extract_root.iterdir() if p.is_dir()]
+    prepared = roots[0] if len(roots) == 1 else extract_root
+    return directory, session, prepared
+
 @router.put("/upload-sessions/{upload_id}/file")
 async def upload_file(upload_id: str, file: UploadFile = File(...), user: User = Depends(require_roles("admin", "researcher"))):
     _, session = _session(upload_id)
@@ -83,29 +113,72 @@ async def upload_file(upload_id: str, file: UploadFile = File(...), user: User =
         while chunk := await file.read(1024 * 1024): handle.write(chunk)
     return {"upload_id": upload_id, "status": "uploaded", "size_bytes": destination.stat().st_size}
 
-@router.post("/upload-sessions/{upload_id}/complete")
-def complete_upload(upload_id: str, dataset_id: str, version: str, name: str, user: User = Depends(require_roles("admin", "researcher")), db: Session = Depends(get_db)):
+@router.post("/upload-sessions/{upload_id}/probe")
+def probe_upload(upload_id: str, user: User = Depends(require_roles("admin", "researcher"))):
+    _, session = _session(upload_id)
+    if session["owner_id"] != user.id: raise HTTPException(404, "上传会话不存在")
+    _, _, prepared = _prepare_upload(upload_id)
+    probed = probe_zip(prepared, session.get("filename", "")) if prepared.is_file() and prepared.suffix.lower() == ".zip" else probe_path(prepared, session.get("filename", ""))
+    return {"upload_id": upload_id, "root": str(prepared), **probed}
+
+@router.post("/upload-sessions/{upload_id}/preview")
+def preview_upload(upload_id: str, payload: dict, user: User = Depends(require_roles("admin", "researcher"))):
     directory, session = _session(upload_id)
     if session["owner_id"] != user.id: raise HTTPException(404, "上传会话不存在")
+    _, _, prepared = _prepare_upload(upload_id)
+    mapping = payload.get("mapping") if isinstance(payload.get("mapping"), dict) else payload
+    preview_root = Path(tempfile.mkdtemp(prefix="preview-", dir=directory))
+    try:
+        overview = build_normalized_dataset(prepared, preview_root, mapping)
+        segments_path = preview_root / "segments.csv"
+        with segments_path.open(encoding="utf-8", newline="") as handle:
+            reader = csv.DictReader(handle)
+            head = [next(reader) for _ in range(12)]
+        signal_stats = []
+        if head:
+            signal_path = preview_root / "signals" / head[0]["file"]
+            signal = np.load(signal_path, mmap_mode="r")
+            start = int(head[0].get("start") or 0)
+            length = int(head[0].get("length") or min(signal.shape[0], 2048))
+            window = np.asarray(signal[start:start + length], dtype=np.float64)
+            for index, channel in enumerate(overview.get("channels", [])):
+                values = window[:, index]
+                signal_stats.append({"channel": channel.get("name", f"ch_{index}"), "role": channel.get("role", "signal"), "unit": channel.get("unit", ""), "mean": round(float(values.mean()), 8), "std": round(float(values.std()), 8), "min": round(float(values.min()), 8), "max": round(float(values.max()), 8)})
+        return {"overview": overview, "head": head, "signal_stats": signal_stats}
+    except (OSError, ValueError, KeyError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    finally:
+        import shutil
+        shutil.rmtree(preview_root, ignore_errors=True)
+
+@router.post("/upload-sessions/{upload_id}/complete")
+def complete_upload(upload_id: str, dataset_id: str, version: str, name: str, mapping: str | None = None, user: User = Depends(require_roles("admin", "researcher")), db: Session = Depends(get_db)):
+    directory, session = _session(upload_id)
+    if session["owner_id"] != user.id: raise HTTPException(404, "上传会话不存在")
+    directory, session, prepared = _prepare_upload(upload_id)
     if db.scalar(select(DatasetVersion).where(DatasetVersion.dataset_id == dataset_id, DatasetVersion.version == version)):
         raise HTTPException(409, "数据集版本已存在")
-    uploaded = Path(session["path"]) if session.get("mode") != "object" else directory / session["filename"]
-    if session.get("mode") == "object": download_object(session["key"], uploaded)
-    if not uploaded.exists(): raise HTTPException(400, "上传文件不存在")
-    if uploaded.suffix.lower() == ".zip":
-        extract_root = directory / "dataset"
-        extract_root.mkdir(exist_ok=True)
-        with zipfile.ZipFile(uploaded) as archive:
-            for member in archive.infolist():
-                target = (extract_root / member.filename).resolve()
-                if not str(target).startswith(str(extract_root.resolve()) + "/"):
-                    raise HTTPException(400, "压缩包包含非法路径")
-            archive.extractall(extract_root)
-        roots = [p for p in extract_root.iterdir() if p.is_dir()]
-        directory = roots[0] if len(roots) == 1 and (roots[0] / "segments.csv").exists() else extract_root
-    data = manifest(directory, dataset_id, version, name, include_checksum=True)
+    config: dict = {}
+    if mapping:
+        try: config = json.loads(mapping)
+        except json.JSONDecodeError as exc: raise HTTPException(400, "mapping 不是有效 JSON") from exc
+    normalized = prepared
+    if not (prepared.is_dir() and (prepared / "segments.csv").exists() and (prepared / "signals").exists()):
+        if not config:
+            raise HTTPException(400, "需要先探测文件并提交字段映射")
+        normalized = directory / "dataset-normalized"
+        try:
+            overview = build_normalized_dataset(prepared, normalized, config)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+    data = manifest(normalized, dataset_id, version, name, include_checksum=True)
+    if "overview" in locals():
+        data["overview"] = {**data.get("overview", {}), **overview, "sampling_rate": overview["sample_rate_hz"]}
+        data["format"] = overview["format"]
+        data["mapping"] = config
+    data["format"] = data.get("format", "directory")
     if data["validation"]["status"] == "invalid": raise HTTPException(400, "上传内容中没有可用数据文件")
-    item = DatasetVersion(id=uuid.uuid4().hex, dataset_id=dataset_id, version=version, name=name, source_uri=directory.as_uri(), source_type="browser_upload", manifest=data, status="validated", owner_id=user.id); db.add(item); db.commit(); db.refresh(item)
+    item = DatasetVersion(id=uuid.uuid4().hex, dataset_id=dataset_id, version=version, name=name, source_uri=normalized.as_uri(), source_type="browser_upload", manifest=data, status="validated", owner_id=user.id); db.add(item); db.commit(); db.refresh(item)
     (settings.data_root / "uploads" / upload_id / "session.json").unlink(missing_ok=True)
     return view(item)
 
