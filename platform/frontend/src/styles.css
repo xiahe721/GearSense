@@ -44,14 +44,6 @@ mdui-layout[classname~="app-layout"] {
 mdui-layout-main[classname~="app-main"] {
   min-height: calc(100vh - 64px);
 }
-mdui-navigation-drawer[classname~="app-drawer"] {
-  --width: 288px;
-}
-mdui-navigation-drawer[classname~="app-drawer"]::part(panel) {
-  width: 288px;
-  background: rgb(var(--mdui-color-surface-container-low));
-  border-right: 1px solid rgb(var(--mdui-color-outline-variant));
-}
 .app-bar-spacer {
   flex: 1;
 }
@@ -100,6 +92,13 @@ mdui-dropdown mdui-menu {
   color: rgb(var(--mdui-color-on-surface-variant));
   font-size: 0.75rem;
   margin-top: 3px;
+}
+.brand-copy {
+  max-width: 180px;
+  overflow: hidden;
+  opacity: 1;
+  transition: max-width 180ms ease, opacity 140ms ease;
+  white-space: nowrap;
 }
 .drawer-footer {
   margin-top: auto;
@@ -763,6 +762,276 @@ mdui-select[classname~="role-select"] {
   font-size: 0.8rem;
 }
 
+.app-shell {
+  --drawer-width: 288px;
+  display: grid;
+  grid-template-columns: var(--drawer-width) minmax(0, 1fr);
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  background: rgb(var(--mdui-color-background));
+  transition: grid-template-columns 220ms cubic-bezier(0.2, 0, 0, 1);
+}
+.desktop-drawer {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border-right: 1px solid rgb(var(--mdui-color-outline-variant));
+  background: rgb(var(--mdui-color-surface-container-low));
+  transition: width 180ms ease;
+}
+.app-content-region {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+mdui-top-app-bar[classname~="desktop-app-bar"] {
+  position: relative;
+  z-index: 5;
+  inset: auto;
+  flex: 0 0 64px;
+  width: 100%;
+  height: 64px;
+  padding-left: clamp(20px, 4vw, 56px);
+  --height: 64px;
+}
+mdui-top-app-bar[classname~="desktop-app-bar"][classname~="is-scrolled"] {
+  background-color: rgb(var(--mdui-color-surface-container));
+  box-shadow: var(--mdui-elevation-level2);
+}
+mdui-top-app-bar[classname~="mobile-app-bar"] {
+  display: none;
+}
+mdui-layout[classname~="app-layout"] {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  height: auto;
+  min-height: 0 !important;
+}
+mdui-layout-main[classname~="app-main"] {
+  display: block;
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-top: 0;
+}
+.drawer-brand {
+  min-height: 64px;
+  flex: 0 0 64px;
+  gap: 10px;
+  padding: 8px 18px;
+}
+.desktop-page-title {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 32px clamp(20px, 4vw, 56px) 0;
+  color: rgb(var(--mdui-color-on-background));
+  font-size: 2.5rem;
+  font-weight: 400;
+  line-height: 1.2;
+  transition: opacity 100ms linear;
+}
+mdui-layout-main[classname~="app-main"] .page > .heading h2 {
+  transition: opacity 100ms linear;
+}
+.desktop-drawer mdui-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 0;
+  scrollbar-width: none;
+}
+.desktop-drawer mdui-list::-webkit-scrollbar {
+  display: none;
+}
+.desktop-drawer mdui-list-item {
+  display: block;
+  width: 100%;
+  white-space: nowrap;
+}
+.desktop-drawer mdui-list-item::part(container) {
+  padding-inline: 26px;
+}
+.desktop-drawer mdui-list-item::part(icon) {
+  margin-right: 16px;
+}
+.nav-label {
+  display: inline-block;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 1;
+  transition: max-width 180ms ease, opacity 140ms ease;
+  vertical-align: middle;
+}
+.drawer-footer {
+  display: flex;
+  justify-content: flex-start;
+  flex: 0 0 auto;
+  padding: 8px 18px 16px;
+}
+.drawer-footer mdui-button-icon {
+  color: rgb(var(--mdui-color-on-surface-variant));
+}
+.mobile-drawer-close,
+mdui-button-icon[classname~="mobile-drawer-close"] {
+  display: none;
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: rgb(var(--mdui-color-on-surface-variant));
+}
+.mobile-drawer-backdrop,
+.mobile-navigation-drawer {
+  display: none;
+}
+.app-shell.drawer-collapsed {
+  --drawer-width: 76px;
+}
+.app-shell.drawer-collapsed .desktop-drawer .brand-copy,
+.app-shell.drawer-collapsed .desktop-drawer .nav-label {
+  max-width: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.app-shell.drawer-collapsed .desktop-drawer mdui-list {
+  padding-inline: 0;
+}
+.desktop-drawer mdui-list-item::part(body) {
+  min-width: 0;
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-shell,
+  .desktop-drawer,
+  .nav-label,
+  .brand-copy,
+  .drawer-brand,
+  .mobile-drawer-backdrop,
+  .mobile-navigation-drawer,
+  .desktop-drawer mdui-list-item::part(body) {
+    transition-duration: 0.01ms;
+  }
+}
+
+@media (max-width: 960px) {
+  .app-shell {
+    display: block;
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+  }
+  .desktop-drawer,
+  mdui-top-app-bar[classname~="desktop-app-bar"] {
+    display: none;
+  }
+  .app-content-region {
+    display: block;
+    min-height: 100dvh;
+    overflow: visible;
+  }
+  mdui-top-app-bar[classname~="mobile-app-bar"] {
+    display: flex;
+    position: fixed !important;
+    inset: 0 0 auto !important;
+    z-index: 10;
+    flex: 0 0 64px;
+    width: 100%;
+    height: 64px;
+    --height: 64px;
+  }
+  mdui-top-app-bar[classname~="mobile-app-bar"][classname~="is-scrolled"] {
+    background-color: rgb(var(--mdui-color-surface-container));
+    box-shadow: var(--mdui-elevation-level2);
+  }
+  .mobile-drawer-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    padding: 0;
+    border: 0;
+    background: rgba(var(--mdui-color-scrim), 0.4);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 220ms ease, visibility 0s linear 220ms;
+  }
+  .mobile-drawer-backdrop.is-open {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition: opacity 220ms ease;
+  }
+  .mobile-navigation-drawer {
+    display: flex;
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 21;
+    width: min(288px, 80vw);
+    flex-direction: column;
+    overflow: hidden;
+    border-right: 1px solid rgb(var(--mdui-color-outline-variant));
+    background: rgb(var(--mdui-color-surface-container-low));
+    transform: translateX(-100%);
+    visibility: hidden;
+    transition: transform 220ms cubic-bezier(0.2, 0, 0, 1), visibility 0s linear 220ms;
+  }
+  .mobile-navigation-drawer.is-open {
+    transform: translateX(0);
+    visibility: visible;
+    transition: transform 220ms cubic-bezier(0.2, 0, 0, 1);
+  }
+  .mobile-navigation-drawer .drawer-brand {
+    min-height: 64px;
+    flex: 0 0 64px;
+    gap: 12px;
+    padding: 8px 16px;
+  }
+  .mobile-navigation-drawer mdui-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 8px 0;
+  }
+  .mobile-navigation-drawer mdui-list-item {
+    display: block;
+    width: 100%;
+  }
+  .mobile-navigation-drawer .drawer-footer {
+    flex: 0 0 auto;
+    justify-content: flex-end;
+    padding: 8px 16px 16px;
+  }
+  mdui-layout[classname~="app-layout"] {
+    display: block;
+    height: auto;
+    min-height: 100vh;
+  }
+  mdui-layout-main[classname~="app-main"] {
+    height: auto;
+    min-height: calc(100vh - 64px);
+    overflow: visible;
+    padding-top: 64px;
+  }
+  .desktop-page-title {
+    padding-top: 24px;
+  }
+  .mobile-drawer-close,
+  mdui-button-icon[classname~="mobile-drawer-close"] {
+    display: flex;
+  }
+  .drawer-brand {
+    min-height: 0;
+    flex: 0 0 auto;
+  }
+}
+
 @media (max-width: 960px) {
   .stats,
   .detail-stats,
@@ -780,6 +1049,9 @@ mdui-select[classname~="role-select"] {
 @media (max-width: 600px) {
   .page {
     padding: 24px 16px 48px;
+  }
+  .desktop-page-title {
+    padding: 24px 16px 0;
   }
   .hero,
   .heading {

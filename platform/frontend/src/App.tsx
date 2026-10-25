@@ -2,7 +2,7 @@ import { createElement, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
-import { BarChart3, Database, Settings2 } from "lucide-react";
+import { BarChart3, ChevronLeft, ChevronRight, Database, Settings2, X } from "lucide-react";
 import {
   completeUpload,
   createUpload,
@@ -161,25 +161,101 @@ function App() {
   const location = useLocation();
   const navigate = useNavigate();
   const [appearance, setAppearance] = useState(readAppearance);
-  const [drawerOpen, setDrawerOpen] = useState(
-    () => !window.matchMedia("(max-width: 959px)").matches,
-  );
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerCollapsed, setDrawerCollapsed] = useState(false);
+  const [isScrolled, setIsScrolled] = useState(false);
+  const scrollRef = useRef<HTMLElement | null>(null);
+  const appBarRef = useRef<HTMLElement | null>(null);
+  const mobileAppBarRef = useRef<HTMLElement | null>(null);
+  const viewportIsMobile = useRef(window.matchMedia("(max-width: 959px)").matches);
   const [user, setUser] = useState<User | null>(() => {
     const raw = localStorage.getItem("gearsense_user");
     return raw ? JSON.parse(raw) : null;
   });
   const [importDraftActive, setImportDraftActive] = useState(false);
-  useEffect(() => {
-    applyAppearance(appearance.theme, appearance.colorId);
-  }, [appearance]);
   const routePage = routeToPage(location.pathname);
-  if (!user) return <Login onLogin={setUser} />;
-  const page =
+  const page: Page = user && (
     (routePage === "admin" && user.role !== "admin") ||
     (routePage === "workflow" && user.role === "viewer") ||
     (routePage === "dataset-import" && user.role === "viewer")
-      ? "dashboard"
-      : routePage;
+  ) ? "dashboard" : routePage;
+  const pageTitle = nav.find(([id]) => id === page)?.[1] ?? "概览";
+  useEffect(() => {
+    applyAppearance(appearance.theme, appearance.colorId);
+  }, [appearance]);
+  useEffect(() => {
+    const scrollElement = scrollRef.current;
+    if (!scrollElement) return;
+    const updateScrollState = () => {
+      const isMobile = window.matchMedia("(max-width: 959px)").matches;
+      const appBar = isMobile ? mobileAppBarRef.current : appBarRef.current;
+      if (!appBar) return;
+      const title = scrollElement.querySelector<HTMLElement>(
+        page === "dashboard" ? ".desktop-page-title" : ".page > .heading h2",
+      );
+      if (!title) {
+        setIsScrolled(false);
+        return;
+      }
+      const titleRect = title.getBoundingClientRect();
+      const appBarBottom = appBar.getBoundingClientRect().bottom;
+      const height = Math.max(titleRect.height, 1);
+      const visibleHeight = Math.max(
+        0,
+        titleRect.bottom - Math.max(titleRect.top, appBarBottom),
+      );
+      const visibleRatio = Math.min(1, visibleHeight / height);
+      title.style.opacity = String(visibleRatio);
+      const titleIsCovered = titleRect.top < appBarBottom && visibleRatio <= 0.08;
+      setIsScrolled((current) => current === titleIsCovered ? current : titleIsCovered);
+    };
+    scrollElement.addEventListener("scroll", updateScrollState, { passive: true });
+    window.addEventListener("scroll", updateScrollState, { passive: true });
+    window.addEventListener("resize", updateScrollState);
+    updateScrollState();
+    return () => {
+      scrollElement.removeEventListener("scroll", updateScrollState);
+      window.removeEventListener("scroll", updateScrollState);
+      window.removeEventListener("resize", updateScrollState);
+    };
+  }, [user, page]);
+  useEffect(() => {
+    const title = scrollRef.current?.querySelector<HTMLElement>(
+      page === "dashboard" ? ".desktop-page-title" : ".page > .heading h2",
+    );
+    if (title) title.style.opacity = "1";
+    if (window.matchMedia("(max-width: 959px)").matches) {
+      window.scrollTo(0, 0);
+    } else if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+    setIsScrolled(false);
+  }, [location.pathname, page]);
+  useEffect(() => {
+    const mediaQuery = window.matchMedia("(max-width: 959px)");
+    const syncDrawerToViewport = () => {
+      const isMobile = mediaQuery.matches;
+      if (isMobile === viewportIsMobile.current) return;
+      viewportIsMobile.current = isMobile;
+      setDrawerOpen(false);
+      if (isMobile) setDrawerCollapsed(false);
+    };
+    mediaQuery.addEventListener("change", syncDrawerToViewport);
+    window.addEventListener("resize", syncDrawerToViewport);
+    return () => {
+      mediaQuery.removeEventListener("change", syncDrawerToViewport);
+      window.removeEventListener("resize", syncDrawerToViewport);
+    };
+  }, []);
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setDrawerOpen(false);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [drawerOpen]);
+  if (!user) return <Login onLogin={setUser} />;
   function setPage(next: Page, skipImportPrompt = false) {
     if (!skipImportPrompt && page === "dataset-import" && next !== "dataset-import" && importDraftActive) {
       const leave = window.confirm("当前数据集导入尚未完成，离开页面会丢失已上传文件和映射设置。确定离开吗？");
@@ -196,17 +272,101 @@ function App() {
     localStorage.removeItem("gearsense_token");
     setUser(null);
   }
-  const pageTitle = nav.find(([id]) => id === page)?.[1] ?? "概览";
+  function closeMobileDrawer() {
+    setDrawerOpen(false);
+  }
+  const visibleNav = nav.filter(
+    ([id]) =>
+      (id !== "admin" || user.role === "admin") &&
+      (id !== "workflow" || user.role !== "viewer") &&
+      (id !== "dataset-import" || user.role !== "viewer"),
+  );
+  const navigationItems = visibleNav.map(([id, label, icon]) => (
+    <mdui-list-item
+      active={page === id}
+      onClick={() => setPage(id)}
+      key={id}
+      title={label}
+    >
+      <NavIcon name={icon} />
+      <span className="nav-label">{label}</span>
+    </mdui-list-item>
+  ));
   return (
-    <mdui-layout className="app-layout">
-      <mdui-top-app-bar variant="small" scroll-behavior="elevate">
+    <div className={`app-shell${drawerCollapsed ? " drawer-collapsed" : ""}`}>
+      <aside className="desktop-drawer" aria-label="主导航">
+        <div className="drawer-brand">
+          <mdui-avatar label="GearSense">
+            {createElement("mdui-icon-analytics")}
+          </mdui-avatar>
+          <div className="brand-copy">
+            <b>GearSense</b>
+            <span>旋转机械诊断</span>
+          </div>
+        </div>
+        <mdui-divider />
+        <mdui-list>{navigationItems}</mdui-list>
+        <div className="drawer-footer">
+          <mdui-button-icon
+            aria-label={drawerCollapsed ? "展开导航栏" : "收起导航栏"}
+            title={drawerCollapsed ? "展开导航栏" : "收起导航栏"}
+            onClick={() => setDrawerCollapsed((collapsed) => !collapsed)}
+          >
+            {createElement(drawerCollapsed ? ChevronRight : ChevronLeft, { size: 20 })}
+          </mdui-button-icon>
+        </div>
+      </aside>
+      <div className="app-content-region">
+      <mdui-top-app-bar ref={appBarRef} className={`desktop-app-bar${isScrolled ? " is-scrolled" : ""}`} variant="small">
+        {isScrolled && <mdui-top-app-bar-title>{pageTitle}</mdui-top-app-bar-title>}
+        <div className="app-bar-spacer" />
+        <div className="top-bar-actions">
+          <mdui-dropdown placement="bottom-end">
+            <mdui-button-icon slot="trigger" aria-label="选择主题色" className="top-bar-icon">
+              {createElement("mdui-icon-palette")}
+            </mdui-button-icon>
+            <mdui-menu>
+              <mdui-menu-item disabled>主题色</mdui-menu-item>
+              {COLOR_PRESETS.map((preset) => (
+                <mdui-menu-item key={preset.id} onClick={() => setAppearance((current) => ({ ...current, colorId: preset.id as ColorPresetId }))}>
+                  <span slot="icon" className="color-swatch" style={{ backgroundColor: preset.hex }} />
+                  {preset.label}
+                  {appearance.colorId === preset.id && <span slot="end-icon">{createElement("mdui-icon-check")}</span>}
+                </mdui-menu-item>
+              ))}
+            </mdui-menu>
+          </mdui-dropdown>
+          <mdui-dropdown placement="bottom-end">
+            <mdui-button-icon slot="trigger" aria-label="切换主题模式" className="top-bar-icon"><ThemeIcon theme={appearance.theme} /></mdui-button-icon>
+            <mdui-menu>
+              {(["light", "dark", "auto"] as const).map((theme) => (
+                <mdui-menu-item key={theme} onClick={() => setAppearance((current) => ({ ...current, theme }))}>
+                  {theme === "light" ? createElement("mdui-icon-light-mode", { slot: "icon" }) : theme === "dark" ? createElement("mdui-icon-dark-mode", { slot: "icon" }) : createElement("mdui-icon-brightness-auto", { slot: "icon" })}
+                  {theme === "light" ? "浅色模式" : theme === "dark" ? "深色模式" : "跟随系统"}
+                  {appearance.theme === theme && <span slot="end-icon">{createElement("mdui-icon-check")}</span>}
+                </mdui-menu-item>
+              ))}
+            </mdui-menu>
+          </mdui-dropdown>
+          <mdui-dropdown placement="bottom-end">
+            <mdui-button-icon slot="trigger" aria-label="打开账户菜单" className="account-trigger"><mdui-avatar label={user.username}>{createElement("mdui-icon-person")}</mdui-avatar></mdui-button-icon>
+            <mdui-menu>
+              <mdui-menu-item onClick={() => setPage("profile")}>{createElement("mdui-icon-account-circle", { slot: "icon" })}账户详情</mdui-menu-item>
+              <mdui-divider />
+              <mdui-menu-item onClick={logout}>{createElement("mdui-icon-logout", { slot: "icon" })}退出登录</mdui-menu-item>
+            </mdui-menu>
+          </mdui-dropdown>
+        </div>
+      </mdui-top-app-bar>
+      <mdui-layout className="app-layout">
+      <mdui-top-app-bar ref={mobileAppBarRef} className={`mobile-app-bar${isScrolled ? " is-scrolled" : ""}`} variant="small" scroll-behavior="elevate">
         <mdui-button-icon
           aria-label="打开导航菜单"
           onClick={() => setDrawerOpen((open) => !open)}
         >
           {createElement("mdui-icon-menu")}
         </mdui-button-icon>
-        <mdui-top-app-bar-title>{pageTitle}</mdui-top-app-bar-title>
+        {isScrolled && <mdui-top-app-bar-title>{pageTitle}</mdui-top-app-bar-title>}
         <div className="app-bar-spacer" />
         <div className="top-bar-actions">
           <mdui-dropdown placement="bottom-end">
@@ -317,15 +477,19 @@ function App() {
             </mdui-menu>
           </mdui-dropdown>
         </div>
-        <span className="account">
-          {user.username} · {user.role}
-        </span>
       </mdui-top-app-bar>
-      <mdui-navigation-drawer
-        open={drawerOpen}
-        close-on-esc
-        close-on-overlay-click
-        className="app-drawer"
+      <button
+        type="button"
+        className={`mobile-drawer-backdrop${drawerOpen ? " is-open" : ""}`}
+        aria-label="关闭导航菜单"
+        aria-hidden={!drawerOpen}
+        tabIndex={drawerOpen ? 0 : -1}
+        onClick={closeMobileDrawer}
+      />
+      <aside
+        className={`mobile-navigation-drawer${drawerOpen ? " is-open" : ""}`}
+        aria-label="主导航"
+        aria-hidden={!drawerOpen}
       >
         <div className="drawer-brand">
           <mdui-avatar label="GearSense">
@@ -335,35 +499,26 @@ function App() {
             <b>GearSense</b>
             <span>旋转机械诊断</span>
           </div>
+          <mdui-button-icon
+            className="mobile-drawer-close"
+            aria-label="关闭导航菜单"
+            title="关闭导航菜单"
+            onClick={closeMobileDrawer}
+          >
+            {createElement(X, { size: 20 })}
+          </mdui-button-icon>
         </div>
         <mdui-divider />
-        <mdui-list>
-          {nav
-            .filter(
-              ([id]) =>
-                (id !== "admin" || user.role === "admin") &&
-                (id !== "workflow" || user.role !== "viewer") &&
-                (id !== "dataset-import" || user.role !== "viewer"),
-            )
-            .map(([id, label, icon]) => (
-              <mdui-list-item
-                active={page === id}
-                onClick={() => setPage(id)}
-                key={id}
-              >
-                <NavIcon name={icon} />
-                {label}
-              </mdui-list-item>
-            ))}
-        </mdui-list>
+        <mdui-list>{navigationItems}</mdui-list>
         <div className="drawer-footer">
           <mdui-button variant="text" onClick={logout}>
             {createElement("mdui-icon-logout", { slot: "icon" })}
             退出登录
           </mdui-button>
         </div>
-      </mdui-navigation-drawer>
-      <mdui-layout-main className="app-main">
+      </aside>
+      <mdui-layout-main id="app-scroll" className="app-main app-scroll" ref={scrollRef}>
+        {page === "dashboard" && <div className="desktop-page-title">{pageTitle}</div>}
         {page === "dashboard" && (
           <Dashboard go={setPage} canTrain={user.role !== "viewer"} />
         )}
@@ -379,6 +534,8 @@ function App() {
         {page === "admin" && <Admin />}
       </mdui-layout-main>
     </mdui-layout>
+      </div>
+    </div>
   );
 }
 
