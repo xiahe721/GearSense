@@ -1672,88 +1672,92 @@ function Jobs({ user }: { user: User }) {
             {detail.data.error && (
               <Notice tone="error">{detail.data.error}</Notice>
             )}
-            {metrics && (
-              <>
-                <div className="metric-grid">
-                  <Metric label="Accuracy" value={metrics.accuracy} />
-                  <Metric label="Macro F1" value={metrics.macro_f1} />
-                  <Metric label="Weighted F1" value={metrics.weighted_f1} />
-                  <Metric label="CV Macro F1" value={metrics.cv_macro_f1} />
-                </div>
-                <div className="grid">
-                  <Panel title="混淆矩阵">
-                    <ConfusionMatrix
-                      matrix={metrics.confusion_matrix}
-                      labels={result.classes ?? []}
-                    />
-                  </Panel>
-                  <Panel title="各类别召回率">
-                    <div className="recall-list">
-                      {(metrics.recall ?? []).map(
-                        (value: number, index: number) => (
-                          <div className="recall-row" key={index}>
-                            <span>
-                              {result.classes?.[index] ?? `类别 ${index + 1}`}
-                            </span>
-                            <div className="bar">
-                              <i
-                                style={{
-                                  width: `${Math.max(0, Math.min(1, value)) * 100}%`,
-                                }}
-                              />
-                            </div>
-                            <b>{(value * 100).toFixed(1)}%</b>
-                          </div>
-                        ),
-                      )}
-                    </div>
-                  </Panel>
-                </div>
-                {result.history?.length > 0 && (
-                  <Panel title="训练过程">
-                    <div className="list">
-                      {result.history.map((item: any) => (
-                        <div className="row" key={item.epoch}>
-                          <span>Epoch {item.epoch}</span>
-                          <small>
-                            loss {Number(item.train_loss).toFixed(4)} · test F1{" "}
-                            {Number(item.test_macro_f1).toFixed(4)}
-                          </small>
-                        </div>
-                      ))}
-                    </div>
-                  </Panel>
-                )}
-                {user.role !== "viewer" &&
-                  (registeredModel ? (
-                    <mdui-button variant="outlined" onClick={unregister}>
-                      {createElement("mdui-icon-cancel", { slot: "icon" })}
-                      注销已注册模型
-                    </mdui-button>
-                  ) : (
-                    <mdui-button variant="outlined" onClick={register}>
-                      {createElement("mdui-icon-check-circle", {
-                        slot: "icon",
-                      })}
-                      注册此模型
-                    </mdui-button>
-                  ))}
-                {registerMessage && (
-                  <Notice
-                    tone={
-                      registerMessage.includes("失败") ||
-                      registerMessage.includes("已经") ||
-                      registerMessage.includes("无法")
-                        ? "error"
-                        : "success"
-                    }
-                  >
-                    {registerMessage}
-                  </Notice>
-                )}
-              </>
-            )}
           </Panel>
+          {metrics && (
+            <>
+              <div className="metric-grid">
+                <Metric label="Accuracy" value={metrics.accuracy} />
+                <Metric label="Macro F1" value={metrics.macro_f1} />
+                <Metric label="Weighted F1" value={metrics.weighted_f1} />
+                <Metric label="CV Macro F1" value={metrics.cv_macro_f1} />
+              </div>
+              <div
+                className={`grid ${
+                  (result.classes?.length ?? 0) > 8 ? "grid-wide-matrix" : ""
+                }`}
+              >
+                <Panel title="混淆矩阵">
+                  <ConfusionMatrix
+                    matrix={metrics.confusion_matrix}
+                    labels={result.classes ?? []}
+                  />
+                </Panel>
+                <Panel title="各类别召回率">
+                  <div className="recall-list">
+                    {(metrics.recall ?? []).map(
+                      (value: number, index: number) => (
+                        <div className="recall-row" key={index}>
+                          <span>
+                            {result.classes?.[index] ?? `类别 ${index + 1}`}
+                          </span>
+                          <div className="bar">
+                            <i
+                              style={{
+                                width: `${Math.max(0, Math.min(1, value)) * 100}%`,
+                              }}
+                            />
+                          </div>
+                          <b>{(value * 100).toFixed(1)}%</b>
+                        </div>
+                      ),
+                    )}
+                  </div>
+                </Panel>
+              </div>
+              {result.history?.length > 0 && (
+                <Panel title="训练过程">
+                  <div className="list">
+                    {result.history.map((item: any) => (
+                      <div className="row" key={item.epoch}>
+                        <span>Epoch {item.epoch}</span>
+                        <small>
+                          loss {Number(item.train_loss).toFixed(4)} · test F1{" "}
+                          {Number(item.test_macro_f1).toFixed(4)}
+                        </small>
+                      </div>
+                    ))}
+                  </div>
+                </Panel>
+              )}
+              {user.role !== "viewer" &&
+                (registeredModel ? (
+                  <mdui-button variant="outlined" onClick={unregister}>
+                    {createElement("mdui-icon-cancel", { slot: "icon" })}
+                    注销已注册模型
+                  </mdui-button>
+                ) : (
+                  <mdui-button variant="outlined" onClick={register}>
+                    {createElement("mdui-icon-check-circle", {
+                      slot: "icon",
+                    })}
+                    注册此模型
+                  </mdui-button>
+                ))}
+              {registerMessage && (
+                <Notice
+                  tone={
+                    registerMessage.includes("失败") ||
+                    registerMessage.includes("已经") ||
+                    registerMessage.includes("无法")
+                      ? "error"
+                      : "success"
+                  }
+                >
+                  {registerMessage}
+                </Notice>
+              )}
+            </>
+          )}
         </div>
       )}
     </section>
