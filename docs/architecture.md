@@ -1,10 +1,71 @@
 # Architecture
 
-`platform/` is the application boundary. FastAPI exposes versioned APIs,
-workers execute training and ingestion jobs, SQLAlchemy stores metadata, and
-the React frontend provides the workflow UI. Reusable ML code is owned by
-`platform/backend/app/ml` so the deployed application has no dependency on
-research-only directories.
+GearSense is a single web application backed by a versioned FastAPI API. The frontend owns user interaction and visualization; the API validates requests, enforces access, manages metadata, and coordinates dataset and model operations. Training runs in a worker process in the reference deployment.
 
-Production uses PostgreSQL, Redis/RQ, and an external data root or S3-compatible
-object storage. SQLite and a local worker fallback are supported for development.
+## Runtime Shape
+
+```mermaid
+flowchart LR
+    Browser[Browser]
+    Web[Frontend: React + Vite or Nginx]
+    API[FastAPI API]
+    DB[(SQLite in development / PostgreSQL in Compose)]
+    Queue[(Redis + RQ)]
+    Worker[Training worker]
+    Data[(Persistent data root)]
+    Objects[(S3-compatible object storage)]
+
+    Browser --> Web
+    Web -->|/api/v1 and /health| API
+    API --> DB
+    API --> Queue
+    API --> Data
+    API --> Objects
+    Worker --> Queue
+    Worker --> DB
+    Worker --> Data
+    Worker --> Objects
+```
+
+The production Compose stack uses Nginx to serve the built frontend and proxy API and health requests to FastAPI. In development, Vite serves the frontend and proxies those requests to the local API. The browser API base defaults to the same origin; set `VITE_API_URL` only when the API is intentionally hosted separately.
+
+## Source Boundaries
+
+| Area | Responsibility |
+| --- | --- |
+| `platform/frontend/src/App.tsx` | Application shell, navigation, page views, and UI workflows. |
+| `platform/frontend/src/api/client.ts` | API types, bearer-token attachment, request errors, and upload helpers. |
+| `platform/frontend/src/appearance.ts` | Theme and color-preset persistence and MDUI initialization. |
+| `platform/frontend/src/styles.css` | Layout rules, responsive behavior, spacing tokens, and component styling. |
+| `platform/backend/app/main.py` | FastAPI construction, startup lifecycle, middleware, router registration, health route, and optional built-frontend mount. |
+| `platform/backend/app/api/v1/` | Versioned HTTP routes and request-to-domain orchestration. |
+| `platform/backend/app/schemas/` | Pydantic request and response shapes. |
+| `platform/backend/app/db/` | SQLAlchemy models, sessions, and database setup. |
+| `platform/backend/app/datasets/` and `app/storage/` | File-format adaptation, manifests, filesystem access, and object storage. |
+| `platform/backend/app/ml/` | Shared feature extraction, preprocessing, split construction, training, and inference logic. |
+| `platform/backend/app/jobs/` and `platform/worker/` | Queue integration, job execution, and worker process entry point. |
+| `infra/` | Container builds, Compose services, and Nginx routing. |
+
+The page views currently live together in `App.tsx`. Keep edits localized to the owning page and shared helpers; extract a component or module when it establishes a useful boundary or removes meaningful duplication. Experiments should call shared ML modules where practical and must not become runtime imports of the deployed application.
+
+## Main Data Flows
+
+### Dataset registration and exploration
+
+The dataset API lists registered versions and reads their manifests. Import adapters inspect an upload or mounted directory, probe supported files, produce a preview, and normalize mapped signal data. The manifest captures the source, classes, channel definitions, segment inventory, split information, and validation results. Dataset detail and signal endpoints provide bounded information for browser charts and tables; large signal files stay in the configured data root or object storage.
+
+### Training and evaluation
+
+The workflow API stores the selected dataset version and training configuration. The job API persists a job record before dispatch. In development, an in-process executor is used if Redis is unavailable. In production, job dispatch requires Redis/RQ and a worker consuming the same queue. The worker loads the job and dataset, calls shared ML code, updates progress and status, and writes run artifacts to persistent storage. Evaluation output is stored on the job and is rendered by the Jobs page.
+
+### Model registration and prediction
+
+Registering a completed run creates a model record linked to its job and artifact URI. The prediction API resolves the selected model artifact, loads or downloads it into the model cache, validates signal values, runs inference, and stores the prediction result.
+
+## Persistence
+
+The database stores users, dataset-version metadata, workflows, jobs, registered models, and prediction records. SQLite is convenient for local development; the reference Compose deployment uses PostgreSQL. Alembic migrations define the production schema.
+
+`A6_DATA_ROOT` holds filesystem-backed datasets, upload state, caches, and training artifacts. S3-compatible storage is an optional adapter used by browser uploads and model artifacts. API and worker processes must share the same database, queue, data root, and object-storage configuration.
+
+For detailed component conventions, see [Frontend](frontend.md), [Backend](backend.md), and [Development](development.md). Runtime setup is in [Run and deploy](deployment.md).

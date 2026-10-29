@@ -1,13 +1,10 @@
-# Dataset format
+# Dataset Format
 
-Dataset versions are immutable manifests recording source URI, files, sizes,
-checksums, channels, classes, preprocessing, split protocol, and validation
-status. Existing CSV and NPY layouts remain supported. Mounted imports index
-files in place; browser uploads use an upload session.
+Registered dataset versions point to a directory containing source signal files and, for normalized datasets, a manifest plus segment index. A dataset version records its source URI, supported-file inventory, sizes and checksums, channel definitions, class and split summaries, and validation results. Treat a registered version as a reproducible input to workflows; register a new version when its content or interpretation changes.
 
-## Custom dataset package
+## Normalized Package
 
-Browser uploads use a ZIP archive with this layout:
+The browser accepts a ZIP containing this normalized layout directly:
 
 ```text
 custom-dataset.zip
@@ -17,27 +14,21 @@ custom-dataset.zip
     └── sample_b.npy
 ```
 
-`segments.csv` must contain `file`, `cls`, `start`, and `length` columns. The
-optional `cls_cn`, `subset`, and `cond` columns provide display labels and
-grouping metadata. Signal arrays are `N x 8` NumPy matrices; `file` may include
-or omit the `.npy` suffix. The importer records class counts, window length,
-sampling rate, file inventory, and the file-local 60/10/30 train-gap-test
-split in the dataset manifest. Training can use either this temporal split or
-the deterministic file-grouped random split from the workflow builder. The same
-directory can be registered directly by an administrator through the mounted-path
-import flow.
+`segments.csv` must include `file`, `cls`, `start`, and `length`. The `file` value identifies a NumPy file under `signals/`; it may omit the `.npy` suffix. Each row identifies a window within that file. Additional columns can carry display labels, group IDs, sampling rate, and metadata. Common columns include `cls_cn`, `group_id`, `sample_rate_hz`, and metadata fields with the `meta_` prefix. Legacy datasets may use `subset` and `cond` for grouping.
 
-## Browser mapping import
+Each signal file is a two-dimensional NumPy matrix with rows as samples and columns as channels. This format does not require exactly eight channels. Existing A6 gear and bearing data uses eight channels; mapped imports can contain the selected numeric channels. Signal files should be readable by NumPy and all segment start/length ranges must fit within the referenced array.
 
-The web importer also accepts a ZIP containing CSV, whitespace-delimited TXT,
-MATLAB `.m` numeric matrices, NPY, NPZ, or MAT files. After upload, the probe
-step shows columns, numeric candidates, dimensions, and sample rows. The user
-selects signal columns, an optional label column, sampling rate, window length,
-hop length, and default labels. The server then writes the same normalized
-`segments.csv` and `signals/*.npy` layout, so training and preview do not
-depend on the original file format.
+The importer validates that the archive contains the segment index and signal directory, computes a manifest, and records class and file summaries. Temporal train/gap/test labels are calculated per file in sample order using a 60% train region, a 10% gap, and the remainder for testing. The gap helps reduce leakage between overlapping windows. Training can instead use the workflow's deterministic file-grouped random strategy when the dataset has enough distinct groups.
 
-The mapping sent by the browser has this shape:
+The same directory structure can be registered from a mounted path by an administrator. Mounted imports are restricted to `A6_ALLOWED_IMPORT_ROOTS`; configure the allowlist narrowly for the deployment.
+
+## Raw-File Mapping Import
+
+For other source layouts, upload a ZIP of files and use the probe, mapping, and preview steps. Supported mapping inputs are CSV, whitespace-delimited TXT, Parquet, MATLAB `.m` numeric matrix literals, NPY, NPZ, and MAT arrays. JSON is available to the source-file viewer where indexed, but it is not a raw mapping-import format.
+
+The probe reports supported files, detected columns or array shapes, numeric channel candidates, sample rows, and format hints. The mapping step selects files, numeric signal columns, an optional label column, sample rate, window length, hop length, and default label/group metadata. The preview summarizes selected input shapes, generated windows, classes, sample rate, and channel information before registration.
+
+Example mapping:
 
 ```json
 {
@@ -51,18 +42,14 @@ The mapping sent by the browser has this shape:
 }
 ```
 
-The importer also recognizes the A6 DAQ export used by `Archive.zip`: a
-metadata block ending in a `Data` line followed by tab-separated samples. The
-`Legend` row supplies channel names, `Total Data Rows` is shown during probe,
-and filename tokens such as `Chipped_20_0` are suggested as class, condition,
-speed, load, and grouping metadata. These suggestions remain editable and are
-stored in the dataset manifest for reproducibility.
+The server converts mapped inputs into the normalized `segments.csv` plus `signals/*.npy` layout. Windows are generated from sample zero at each hop until a full window no longer fits. If a label column is present, each window receives its most common label; otherwise the configured or inferred per-file label is used. Set the sample rate to the true acquisition rate because it affects time and frequency summaries.
 
-MCC5-THU style CSV files with a normal header are handled by the same mapping
-flow. The preview step reports the selected input shape, head, channel
-statistics, generated windows, class counts, sampling rate, and channel roles
-before the dataset is registered.
+For arrays without a label column, the importer uses the file-specific label, `default_label`, a supported filename hint, or the source filename in that order. MATLAB `.m` text files must contain a numeric matrix literal. For matrix arrays, set orientation to `channels_by_samples` when channels occupy rows and samples occupy columns; otherwise samples are assumed to occupy rows.
 
-For array files without a label column, the importer uses `default_label` or
-the source filename as the class label. MATLAB `.m` files are accepted when
-they contain a numeric matrix literal such as `data = [ ... ];`.
+The importer recognizes the A6 DAQ export layout with a metadata block, a `Data` line, and tab-delimited samples. The `Legend` row supplies channel names and `Total Data Rows` is included in the probe when available. Filename tokens such as `Chipped_20_0` may suggest class and operating-condition metadata; review these suggestions before registration. MCC5-THU-style CSV headers use the same mapping flow.
+
+## Supported Formats and Dependencies
+
+The registered source-file index supports CSV, TXT, JSON, NPY, NPZ, and Parquet files. Parquet preview and mapping require PyArrow. Raw mapping imports additionally support MATLAB `.m` numeric matrix literals and `.mat` arrays; `.mat` reads require SciPy. These libraries are declared in the backend dependency manifest; verify that the environment or built image includes them when enabling those formats.
+
+The browser upload workflow normalizes supported source files before training and signal preview. Keep previews paginated or bounded, and do not treat a filename or format hint as validation of labels or data quality.

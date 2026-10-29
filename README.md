@@ -1,44 +1,67 @@
 # GearSense
 
-GearSense is a rotating-machinery fault diagnosis platform. The deployed web
-application lives under `platform/`. Large datasets and model artifacts are
-external and configured with `A6_DATA_ROOT`.
+GearSense is a web platform for exploring rotating-machinery datasets, configuring diagnostic model training, reviewing evaluations, registering models, and running predictions. Application code is under `platform/`; large datasets and generated artifacts belong outside the source checkout.
 
-For this local checkout, set `A6_DATA_ROOT=../a6-data`, which resolves to
-`/home/ryan/Projects/a6-data`. Keep the bundled dataset at
-`/home/ryan/Projects/a6-data/datasets/dataset_clean`; the repository should
-contain application code, documentation, and tests only.
+## Start Locally
 
-## Local run
+Prerequisites: Python 3.11 or newer, [uv](https://docs.astral.sh/uv/), Node.js 22, and npm.
+
+In a terminal at the repository root, install the locked Python dependencies and start the API:
 
 ```bash
 uv sync
-cd platform/backend
-PYTHONPATH=. ../../.venv/bin/uvicorn app.main:app --reload --port 8000
+A6_DATA_ROOT=../gearsense-data uv run uvicorn app.main:app --app-dir platform/backend --reload --port 8000
+```
 
-# second terminal
+`A6_DATA_ROOT` is resolved relative to the repository root when it is a relative path. The example keeps generated data in a sibling directory. Omit the variable to use the development default, `../a6-data`.
+
+In a second terminal:
+
+```bash
 cd platform/frontend
-npm install
+npm ci
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173/`. Development login defaults to `admin` /
-`change-me`; change it through environment variables before deployment.
+Open `http://127.0.0.1:5173/`. Vite forwards API and health requests to the backend on port 8000. The first local startup creates the development admin account `admin` with password `change-me`; set `A6_BOOTSTRAP_ADMIN_PASSWORD` before the first startup to use another password. Bootstrap only creates a missing account, so changing the environment variable later does not change an existing password.
 
-The platform now supports:
+Parquet import and preview require PyArrow. It is declared in the backend-specific dependency manifest but is not currently included in the root lock used by local setup and Docker builds; align the dependency manifests before relying on Parquet support in a published image.
 
-- Admin account creation, role assignment, and account activation controls.
-- Mounted-path registration and browser ZIP upload for custom datasets.
-- Dataset manifests with class, segment, channel, split, and signal-preview data.
-- A multi-step training workflow, durable job records, cancellation requests,
-  retry support, evaluation metrics, confusion matrices, and model registration.
-- Workflow configurations are persisted before job submission; viewer accounts
-  are read-only while researchers can train and add browser-uploaded datasets.
+The equivalent PowerShell environment setup is:
 
-For a browser-uploaded custom dataset, follow the package format in
-`docs/dataset-format.md`. The ZIP must contain `segments.csv` and
-`signals/*.npy` files with eight-channel matrices.
+```powershell
+$env:A6_DATA_ROOT = "../gearsense-data"
+uv run uvicorn app.main:app --app-dir platform/backend --reload --port 8000
+```
 
-The Compose deployment enables the optional MinIO adapter. Local development
-uses the filesystem upload adapter unless the `A6_OBJECT_STORAGE_*` variables
-are set.
+## Project Guides
+
+- [Architecture](docs/architecture.md): service boundaries and data flow.
+- [Frontend guide](docs/frontend.md): UI structure, API usage, and visual tokens.
+- [Backend guide](docs/backend.md): API, persistence, storage, and training jobs.
+- [Development guide](docs/development.md): conventions, configuration, migrations, and verification commands.
+- [Run and deploy](docs/deployment.md): local setup, Compose deployment, operations, and production requirements.
+- [Dataset format](docs/dataset-format.md): import layouts and supported source formats.
+- [External data root](data/README.md): persistent data and artifact layout.
+- [Research boundary](experiments/README.md): relationship between experiments and application code.
+
+## Main Capabilities
+
+- Dataset registration and exploration, including class and split summaries, signal previews, source-file inspection, and segment filtering.
+- Browser upload and mapping flows for common signal-file formats.
+- Persistent workflow and training-job records, progress reporting, cancellation, retries, and evaluation summaries.
+- Model registration and online prediction.
+- Role-based access for administrators, researchers, and viewers.
+
+## Repository Shape
+
+```text
+platform/frontend/    React, TypeScript, Vite, and MDUI web application
+platform/backend/     FastAPI service, persistence, data adapters, and ML code
+platform/worker/      Redis/RQ worker entry point
+infra/                Dockerfiles, Compose stack, and Nginx configuration
+tests/backend/        Backend unit tests
+docs/                 Architecture, development, dataset, and deployment guides
+```
+
+See [Run and deploy](docs/deployment.md) before exposing the application outside a development machine. The Compose file is a reference stack and requires deployment-specific secrets, networking, persistent storage, and upload endpoint configuration.
