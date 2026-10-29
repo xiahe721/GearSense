@@ -133,6 +133,53 @@ export type DatasetPreview = {
   head: Array<Record<string, string>>;
   signal_stats: Array<{ channel: string; role: string; unit: string; mean: number; std: number; min: number; max: number }>;
 };
+export type DatasetSegment = {
+  id: string;
+  file: string;
+  class: string;
+  label: string;
+  group: string;
+  split: string;
+  start: number;
+  length: number;
+  sample_rate_hz: number;
+  metadata: Record<string, string>;
+};
+export type DatasetSegments = {
+  rows: DatasetSegment[];
+  total: number;
+  columns: string[];
+  facets: { classes: string[]; groups: string[]; splits: string[] };
+  metadata_facets: Record<string, string[]>;
+  summary: { classes: Array<{ name: string; count: number }>; splits: Array<{ name: string; count: number }> };
+  files: Array<{ file: string; segments: number; classes: string[]; groups: string[] }>;
+};
+export type DatasetSourceFiles = {
+  files: Array<{ file: string; format: string; size_bytes: number }>;
+  file?: string;
+  kind?: "table" | "array" | "json";
+  columns?: string[];
+  rows?: Array<Array<string | number | null>>;
+  total?: number;
+  size_bytes?: number;
+  shape?: number[];
+  dtype?: string;
+  text?: string;
+  truncated?: boolean;
+};
+export type SignalPreview = {
+  file: string;
+  channel: number;
+  start: number;
+  length: number;
+  sample_rate_hz: number;
+  summary: { mean: number; std: number; min: number; max: number; rms: number; kurtosis: number; skewness: number; crest_factor: number; p95_abs: number; valid_samples: number; non_finite_samples: number };
+  values: Array<number | null>;
+  times_s: number[];
+  spectrum: Array<{ frequency_hz?: number; frequency_per_sample?: number; amplitude: number }>;
+  histogram: Array<{ value: number; count: number; lower: number; upper: number }>;
+  frequency_unit: string;
+};
 export async function previewUpload(uploadId: string, mapping: Record<string, unknown>) {
   return request<DatasetPreview>(`/api/v1/datasets/upload-sessions/${uploadId}/preview`, {
     method: "POST",

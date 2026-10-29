@@ -23,6 +23,9 @@ class JobRequest(BaseModel):
     name: str = "未命名训练"
     workflow_id: str | None = None
     dataset_version_id: str
+    class_filter: list[str] = Field(default_factory=list)
+    group_filter: list[str] = Field(default_factory=list)
+    metadata_filter: dict[str, str] = Field(default_factory=dict)
     model_id: str = "random_forest"
     feature_mode: str = "compact"
     feature_groups: list[str] = Field(default_factory=lambda: ["channel_std", "impulse", "spectrum"])

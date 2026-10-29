@@ -286,6 +286,12 @@ mdui-dropdown mdui-menu {
   display: grid;
   gap: var(--gs-space-2);
 }
+.job-list {
+  max-height: min(42vh, 28rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
 .row {
   display: flex;
   align-items: center;
@@ -299,6 +305,19 @@ mdui-dropdown mdui-menu {
 .row b,
 .row small {
   display: block;
+}
+.dataset-version-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.dataset-version-copy b {
+  overflow-wrap: anywhere;
+}
+.dataset-version-copy small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
 }
 .row small {
   margin-top: var(--gs-space-1);
@@ -371,7 +390,16 @@ mdui-button[classname~="selectable"][classname~="selected"]::part(button) {
   background: rgb(var(--mdui-color-secondary-container));
   color: rgb(var(--mdui-color-on-secondary-container));
 }
+.status.queued,
+.status.cancelled {
+  background: rgb(var(--mdui-color-surface-container-high));
+  color: rgb(var(--mdui-color-on-surface-variant));
+}
 .status.running {
+  background: rgb(var(--mdui-color-tertiary-container));
+  color: rgb(var(--mdui-color-on-tertiary-container));
+}
+.status.cancelling {
   background: rgb(var(--mdui-color-tertiary-container));
   color: rgb(var(--mdui-color-on-tertiary-container));
 }
@@ -688,9 +716,66 @@ mdui-select[classname~="role-select"] {
   display: grid;
   gap: var(--gs-space-6);
   margin-top: var(--gs-space-6);
+  scroll-margin-top: var(--gs-space-4);
 }
 .detail-stack > mdui-button {
   justify-self: start;
+}
+.job-list-state {
+  padding: var(--gs-space-3) var(--gs-space-1);
+  color: rgb(var(--mdui-color-on-surface-variant));
+  font-size: 0.875rem;
+}
+.job-inline-error {
+  padding: var(--gs-space-3);
+  border-radius: var(--mdui-shape-corner-small);
+  background: rgb(var(--mdui-color-error-container));
+  color: rgb(var(--mdui-color-on-error-container));
+  line-height: 1.5;
+}
+.job-detail-error {
+  display: grid;
+  justify-items: start;
+  gap: var(--gs-space-3);
+}
+.job-progress {
+  display: grid;
+  gap: var(--gs-space-2);
+  margin-top: var(--gs-space-4);
+  padding: var(--gs-space-3);
+  border-radius: var(--mdui-shape-corner-small);
+  background: rgb(var(--mdui-color-surface-container-low));
+}
+.job-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gs-space-3);
+  color: rgb(var(--mdui-color-on-surface-variant));
+  font-size: 0.8rem;
+}
+.job-progress-meta strong {
+  color: rgb(var(--mdui-color-on-surface));
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.job-progress-track {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgb(var(--mdui-color-surface-container-high));
+}
+.job-progress-track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: rgb(var(--mdui-color-primary));
+  transition: width 180ms ease;
+}
+.job-progress-stage {
+  color: rgb(var(--mdui-color-on-surface-variant));
+  font-size: 0.8rem;
+  line-height: 1.45;
 }
 .page > [classname~="panel"] + [classname~="panel"] {
   margin-top: var(--gs-space-6);
@@ -731,9 +816,236 @@ mdui-select[classname~="role-select"] {
   border-radius: var(--mdui-shape-corner-small);
   background: rgb(var(--mdui-color-surface-container-low));
 }
+.signal-chart-large {
+  height: 280px;
+}
+.signal-plot-stack {
+  display: grid;
+  min-width: 0;
+  gap: var(--gs-space-4);
+}
+.signal-distribution {
+  position: relative;
+  height: 208px;
+  padding: var(--gs-space-4) var(--gs-space-2) var(--gs-space-2);
+  border-radius: var(--mdui-shape-corner-small);
+  background: rgb(var(--mdui-color-surface-container-low));
+}
+.signal-distribution > b {
+  position: absolute;
+  top: var(--gs-space-2);
+  left: var(--gs-space-3);
+  z-index: 1;
+  color: rgb(var(--mdui-color-on-surface-variant));
+  font-size: 0.75rem;
+  font-weight: 500;
+}
 .signal-preview svg {
   width: 100%;
   height: 100%;
+}
+.eda-chart {
+  width: 100%;
+  min-width: 0;
+  height: 240px;
+}
+.eda-chart-grid {
+  align-items: stretch;
+}
+.inline-controls,
+.inline-field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gs-space-2);
+}
+.inline-field {
+  color: rgb(var(--mdui-color-on-surface-variant));
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+.inline-field select,
+.eda-filters select,
+.search-field input {
+  min-height: 36px;
+  padding: var(--gs-space-2) var(--gs-space-3);
+  border: 1px solid rgb(var(--mdui-color-outline));
+  border-radius: var(--mdui-shape-corner-extra-small);
+  background: rgb(var(--mdui-color-surface));
+  color: rgb(var(--mdui-color-on-surface));
+}
+.signal-analysis {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(220px, 0.8fr);
+  gap: var(--gs-space-4);
+}
+.signal-summary {
+  display: grid;
+  align-content: start;
+  gap: var(--gs-space-3);
+}
+.signal-summary div {
+  display: grid;
+  gap: var(--gs-space-1);
+  padding: var(--gs-space-3);
+  border-radius: var(--mdui-shape-corner-small);
+  background: rgb(var(--mdui-color-surface-container));
+}
+.signal-summary b {
+  color: rgb(var(--mdui-color-on-surface-variant));
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.signal-summary span {
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
+}
+.eda-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--gs-space-3);
+  margin-bottom: var(--gs-space-4);
+}
+.eda-filters label {
+  display: grid;
+  gap: var(--gs-space-1);
+  color: rgb(var(--mdui-color-on-surface-variant));
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.eda-filters select {
+  min-width: 148px;
+}
+.eda-multi-filter {
+  flex: 0 1 220px;
+  min-width: min(190px, 100%);
+  color: rgb(var(--mdui-color-on-surface-variant));
+  font-size: 0.75rem;
+}
+.eda-multi-filter summary {
+  display: flex;
+  min-height: 36px;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gs-space-2);
+  padding: var(--gs-space-2) var(--gs-space-3);
+  border: 1px solid rgb(var(--mdui-color-outline));
+  border-radius: var(--mdui-shape-corner-extra-small);
+  background: rgb(var(--mdui-color-surface));
+  color: rgb(var(--mdui-color-on-surface));
+  cursor: pointer;
+  list-style: none;
+}
+.eda-multi-filter summary::-webkit-details-marker {
+  display: none;
+}
+.eda-multi-filter summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg) translateY(-2px);
+}
+.eda-multi-filter[open] summary::after {
+  transform: rotate(225deg) translate(-2px, -1px);
+}
+.eda-multi-filter summary small {
+  color: rgb(var(--mdui-color-on-surface-variant));
+  font-size: 0.7rem;
+  white-space: nowrap;
+}
+.eda-multi-options {
+  display: grid;
+  max-height: 216px;
+  gap: var(--gs-space-1);
+  overflow: auto;
+  margin-top: var(--gs-space-1);
+  padding: var(--gs-space-2);
+  border: 1px solid rgb(var(--mdui-color-outline-variant));
+  border-radius: var(--mdui-shape-corner-extra-small);
+  background: rgb(var(--mdui-color-surface));
+}
+.eda-multi-options label {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: var(--gs-space-2);
+  padding: var(--gs-space-1);
+  color: rgb(var(--mdui-color-on-surface));
+  line-height: 1.35;
+  cursor: pointer;
+}
+.eda-multi-options input {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  margin: 1px 0 0;
+  accent-color: rgb(var(--mdui-color-primary));
+}
+.eda-multi-options label span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.eda-filter-clear {
+  justify-self: start;
+  padding: var(--gs-space-1) var(--gs-space-2);
+  border: 0;
+  background: transparent;
+  color: rgb(var(--mdui-color-primary));
+  font-size: 0.75rem;
+}
+.eda-filters .search-field {
+  min-width: min(280px, 100%);
+  flex: 1 1 220px;
+}
+.search-field input {
+  width: 100%;
+}
+.compact-segmented {
+  margin: 0;
+  gap: var(--gs-space-1);
+}
+.compact-segmented mdui-button {
+  flex: 0 0 auto;
+}
+.eda-table-scroll {
+  max-height: 420px;
+}
+.eda-table-scroll tbody tr {
+  cursor: pointer;
+}
+.eda-table-scroll tbody tr:hover,
+.eda-table-scroll tbody tr.selected-row {
+  background: rgb(var(--mdui-color-secondary-container));
+}
+.eda-table-scroll tbody tr:focus-visible {
+  outline: 2px solid rgb(var(--mdui-color-primary));
+  outline-offset: -2px;
+}
+.eda-table-state {
+  padding: var(--gs-space-5);
+  color: rgb(var(--mdui-color-on-surface-variant));
+  text-align: center;
+}
+.dataset-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gs-space-4);
+  margin-top: var(--gs-space-5);
+  padding-top: var(--gs-space-4);
+  border-top: 1px solid rgb(var(--mdui-color-outline-variant));
+}
+.table-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gs-space-3);
+  margin-top: var(--gs-space-3);
+  color: rgb(var(--mdui-color-on-surface-variant));
+  font-size: 0.8rem;
 }
 .dataset-summary,
 .review {
@@ -803,10 +1115,15 @@ mdui-select[classname~="role-select"] {
 .matrix-row {
   display: grid;
   width: max-content;
-  grid-template-columns: 140px repeat(var(--cols), 42px);
+  grid-template-columns: 140px repeat(var(--cols), minmax(56px, 84px));
   gap: 3px;
 }
+.matrix-fit .matrix-row {
+  width: 100%;
+  grid-template-columns: minmax(88px, 1.2fr) repeat(var(--cols), minmax(0, 1fr));
+}
 .matrix-cell {
+  min-width: 0;
   display: grid;
   min-height: 36px;
   place-items: center;
@@ -815,9 +1132,25 @@ mdui-select[classname~="role-select"] {
   font-size: 0.72rem;
 }
 .matrix-cell.label {
+  position: sticky;
+  left: 0;
+  z-index: 1;
   overflow: hidden;
   border: 1px solid rgb(var(--mdui-color-outline-variant));
-  background: transparent;
+  background: rgb(var(--mdui-color-surface));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.matrix-header .matrix-cell.label {
+  z-index: 2;
+}
+.matrix-cell.axis {
+  overflow: hidden;
+  padding: var(--gs-space-1);
+  border: 1px solid rgb(var(--mdui-color-outline-variant));
+  color: rgb(var(--mdui-color-on-surface));
+  font-size: 0.68rem;
+  text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1133,11 +1466,17 @@ mdui-button-icon[classname~="mobile-drawer-close"] {
 }
 
 @media (max-width: 960px) {
+  .detail-stack {
+    scroll-margin-top: calc(64px + var(--gs-space-4));
+  }
   .stats,
   .detail-stats,
   .metadata-grid,
   .metric-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .signal-analysis {
+    grid-template-columns: 1fr;
   }
   .grid {
     grid-template-columns: 1fr;
@@ -1170,6 +1509,14 @@ mdui-button-icon[classname~="mobile-drawer-close"] {
   }
   .param-row {
     grid-template-columns: 1fr;
+  }
+  .table-footer {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .dataset-actions {
+    align-items: flex-start;
+    flex-direction: column;
   }
   .wizard-steps {
     grid-template-columns: 1fr;

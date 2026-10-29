@@ -44,15 +44,30 @@ def dataset_for_config(config: dict[str, Any]):
     source_uri = config.get("dataset_path")
     if not source_uri:
         definition, rows = legacy_dataset(config["dataset_id"])
-        return definition, rows, dataset_root()
-    root = Path(unquote(urlparse(source_uri).path)) if str(source_uri).startswith("file:") else Path(source_uri)
-    segments = root / "segments.csv"
-    if not segments.exists():
-        raise FileNotFoundError(f"dataset manifest not found at {segments}")
-    with segments.open(encoding="utf-8", newline="") as handle:
-        rows = list(csv.DictReader(handle))
+        root = dataset_root()
+    else:
+        root = Path(unquote(urlparse(source_uri).path)) if str(source_uri).startswith("file:") else Path(source_uri)
+        segments = root / "segments.csv"
+        if not segments.exists():
+            raise FileNotFoundError(f"dataset manifest not found at {segments}")
+        with segments.open(encoding="utf-8", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        legacy_definitions = {tag.lower(): (subset, cond, tag) for tag, subset, cond in DATASETS}
+        legacy = legacy_definitions.get(str(config.get("dataset_id", "")).lower())
+        if legacy and rows and {"subset", "cond"}.issubset(rows[0]):
+            subset, cond, _ = legacy
+            rows = [row for row in rows if row.get("subset") == subset and row.get("cond") == cond]
+
+    selected_classes = set(config.get("class_filter") or [])
+    selected_groups = set(config.get("group_filter") or [])
+    metadata_filter = config.get("metadata_filter") or {}
+    rows = [row for row in rows if (
+        (not selected_classes or row.get("cls", "unknown") in selected_classes)
+        and (not selected_groups or (row.get("group_id") or row.get("file", "")) in selected_groups)
+        and all(str(row.get(key) or row.get(f"meta_{key}") or "") == str(value) for key, value in metadata_filter.items())
+    )]
     if not rows:
-        raise ValueError("数据集 segments.csv 为空")
+        raise ValueError("所选数据组合中没有可训练片段")
     labels = {row.get("cls", "unknown"): row.get("cls_cn") or row.get("cls", "unknown") for row in rows}
     definition = {"id": config["dataset_id"], "tag": config["dataset_id"], "name": config.get("dataset_name") or config["dataset_id"], "subset": rows[0].get("subset", "custom"), "cond": rows[0].get("cond", "custom"), "class_labels": labels}
     return definition, rows, root
@@ -225,7 +240,7 @@ def train_ml(config: dict[str, Any], artifact_dir: Path, progress: Callable[[int
     class_labels = definition.get("class_labels", CLASS_CN.get(definition.get("subset", ""), {}))
     model_name = next((item["name"] for item in MODEL_DEFS if item["id"] == config.get("model_id")), config.get("model_id"))
     split_description = "文件内按时间 60% 训练 / 10% 空隙 / 30% 测试；训练部分内 5 折" if config.get("split_strategy", "file_temporal") == "file_temporal" else "按文件分组随机切分；训练部分内 5 折"
-    return {"route": "传统机器学习", "model": model_name, "model_id": config.get("model_id"), "dataset": definition["name"], "dataset_id": config.get("dataset_id"), "feature_mode": mode, "feature_groups": config.get("feature_groups", []), "feature_count": int(matrix.shape[1]), "feature_names": names[:40], "classes": [class_labels.get(label, label) for label in labels], "best_params": search.best_params_, "split": split_description, "metrics": {"accuracy": float(accuracy_score(y[test], pred)), "macro_f1": float(f1_score(y[test], pred, average="macro", zero_division=0)), "weighted_f1": float(f1_score(y[test], pred, average="weighted", zero_division=0)), "recall": [float(value) for value in recall_score(y[test], pred, labels=np.arange(len(labels)), average=None, zero_division=0)], "confusion_matrix": cm.tolist(), "cv_macro_f1": float(search.best_score_), "n_train": int(len(train)), "n_test": int(len(test))}, "artifact_uri": str(artifact.resolve())}
+    return {"route": "传统机器学习", "model": model_name, "model_id": config.get("model_id"), "dataset": definition["name"], "dataset_id": config.get("dataset_id"), "feature_mode": mode, "feature_groups": config.get("feature_groups", []), "feature_count": int(matrix.shape[1]), "feature_names": names[:40], "class_ids": labels, "classes": [class_labels.get(label, label) for label in labels], "best_params": search.best_params_, "split": split_description, "metrics": {"accuracy": float(accuracy_score(y[test], pred)), "macro_f1": float(f1_score(y[test], pred, average="macro", zero_division=0)), "weighted_f1": float(f1_score(y[test], pred, average="weighted", zero_division=0)), "recall": [float(value) for value in recall_score(y[test], pred, labels=np.arange(len(labels)), average=None, zero_division=0)], "confusion_matrix": cm.tolist(), "cv_macro_f1": float(search.best_score_), "n_train": int(len(train)), "n_test": int(len(test))}, "artifact_uri": str(artifact.resolve())}
 
 def train_cnn(config: dict[str, Any], artifact_dir: Path, progress: Callable[[int, str], None], cancel: threading.Event) -> dict:
     from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, recall_score
@@ -280,4 +295,4 @@ def train_cnn(config: dict[str, Any], artifact_dir: Path, progress: Callable[[in
     pred = wavelet.predict(model, S, test_idx); cm = confusion_matrix(y[test_idx], pred, labels=np.arange(len(labels))); artifact_dir.mkdir(parents=True, exist_ok=True); artifact = artifact_dir / "model.pt"; torch.save({"state_dict": model.state_dict(), "channels": channels, "classes": labels, "mean": mu, "std": sd}, artifact)
     class_labels = definition.get("class_labels", CLASS_CN.get(definition.get("subset", ""), {}))
     split_description = "文件内按时间 60% 训练 / 10% 空隙 / 30% 测试；分层采样" if config.get("split_strategy", "file_temporal") == "file_temporal" else "按文件分组随机切分；分层采样"
-    return {"route": "小波 CWT + CNN", "model": "小波 CWT + CNN", "model_id": "cnn_wavelet", "dataset": definition["name"], "dataset_id": config.get("dataset_id"), "feature_mode": "wavelet", "feature_groups": ["CWT 15–2000 Hz"], "feature_count": len(channels), "channels": channels, "classes": [class_labels.get(label, label) for label in labels], "history": history, "split": split_description, "metrics": {"accuracy": float(accuracy_score(y[test_idx], pred)), "macro_f1": float(f1_score(y[test_idx], pred, average="macro", zero_division=0)), "weighted_f1": float(f1_score(y[test_idx], pred, average="weighted", zero_division=0)), "recall": [float(value) for value in recall_score(y[test_idx], pred, labels=np.arange(len(labels)), average=None, zero_division=0)], "confusion_matrix": cm.tolist(), "n_train": int(len(train_idx)), "n_test": int(len(test_idx))}, "artifact_uri": str(artifact.resolve())}
+    return {"route": "小波 CWT + CNN", "model": "小波 CWT + CNN", "model_id": "cnn_wavelet", "dataset": definition["name"], "dataset_id": config.get("dataset_id"), "feature_mode": "wavelet", "feature_groups": ["CWT 15–2000 Hz"], "feature_count": len(channels), "channels": channels, "class_ids": labels, "classes": [class_labels.get(label, label) for label in labels], "history": history, "split": split_description, "metrics": {"accuracy": float(accuracy_score(y[test_idx], pred)), "macro_f1": float(f1_score(y[test_idx], pred, average="macro", zero_division=0)), "weighted_f1": float(f1_score(y[test_idx], pred, average="weighted", zero_division=0)), "recall": [float(value) for value in recall_score(y[test_idx], pred, labels=np.arange(len(labels)), average=None, zero_division=0)], "confusion_matrix": cm.tolist(), "n_train": int(len(train_idx)), "n_test": int(len(test_idx))}, "artifact_uri": str(artifact.resolve())}

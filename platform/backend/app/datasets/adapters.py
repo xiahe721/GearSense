@@ -13,9 +13,10 @@ import numpy as np
 
 
 TEXT_SUFFIXES = {".csv", ".txt"}
+TABLE_SUFFIXES = TEXT_SUFFIXES | {".parquet"}
 MATLAB_SUFFIXES = {".m"}
 ARRAY_SUFFIXES = {".npy", ".npz", ".mat"}
-SUPPORTED_SUFFIXES = TEXT_SUFFIXES | MATLAB_SUFFIXES | ARRAY_SUFFIXES
+SUPPORTED_SUFFIXES = TABLE_SUFFIXES | MATLAB_SUFFIXES | ARRAY_SUFFIXES
 NUMBER = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
 
 
@@ -121,6 +122,18 @@ def _probe_text(text: str, suffix: str) -> dict[str, Any]:
 
 
 def _read_table(path: Path, max_rows: int = 5000, mapping: dict[str, Any] | None = None) -> tuple[list[str], list[list[str]]]:
+    if path.suffix.lower() == ".parquet":
+        import pyarrow.parquet as parquet
+
+        reader = parquet.ParquetFile(path)
+        headers = list(reader.schema.names)
+        rows: list[list[str]] = []
+        for batch in reader.iter_batches(batch_size=min(max_rows, 4096)):
+            for row in batch.to_pylist():
+                rows.append(["" if row.get(header) is None else str(row[header]) for header in headers])
+                if len(rows) >= max_rows:
+                    return headers, rows
+        return headers, rows
     archive = _archive_layout(path, mapping)
     if archive:
         rows: list[list[str]] = []
@@ -149,6 +162,86 @@ def _read_table(path: Path, max_rows: int = 5000, mapping: dict[str, Any] | None
         headers = [cell or f"column_{index}" for index, cell in enumerate(rows[0])]
         return headers, rows[1:]
     return [f"column_{index}" for index in range(len(rows[0]))], rows
+
+
+def read_table_page(path: Path, offset: int = 0, limit: int = 100) -> dict[str, Any]:
+    """Read a bounded page of a delimited source table without loading it all."""
+    if path.suffix.lower() == ".parquet":
+        import pyarrow.parquet as parquet
+
+        reader = parquet.ParquetFile(path)
+        headers = list(reader.schema.names)
+        page: list[list[str]] = []
+        cursor = 0
+        for batch in reader.iter_batches(batch_size=max(limit, 1024)):
+            batch_rows = batch.to_pylist()
+            batch_end = cursor + len(batch_rows)
+            if batch_end > offset and cursor < offset + limit:
+                first = max(0, offset - cursor)
+                last = min(len(batch_rows), offset + limit - cursor)
+                page.extend([["" if row.get(header) is None else str(row[header]) for header in headers] for row in batch_rows[first:last]])
+            cursor = batch_end
+        return {"columns": headers, "rows": page, "total": reader.metadata.num_rows}
+    archive = _archive_layout(path)
+    if archive:
+        headers = archive["headers"]
+        with path.open("r", encoding="utf-8-sig", errors="replace") as handle:
+            rows = (_split_line(line, archive["delimiter"]) for line in itertools.islice(handle, archive["data_start_line"], None) if line.strip())
+            return _table_page(headers, rows, offset, limit)
+
+    with path.open("r", encoding="utf-8-sig", errors="replace") as handle:
+        sample_lines = list(itertools.islice(handle, 8))
+    sample_text = "".join(line for line in sample_lines if line.strip() and not line.lstrip().startswith("#"))
+    delimiter = _delimiter(sample_text, path.suffix.lower())
+    headers, _ = _read_table(path, max_rows=6)
+    has_header = bool(headers and not headers[0].startswith("column_"))
+    if delimiter is None:
+        with path.open("r", encoding="utf-8-sig", errors="replace") as handle:
+            rows = (re.split(r"\s+", line.strip()) for line in handle if line.strip() and not line.lstrip().startswith("#"))
+            return _table_page(headers, rows, offset, limit, has_header)
+    with path.open("r", encoding="utf-8-sig", errors="replace", newline="") as handle:
+        source = (line for line in handle if line.strip() and not line.lstrip().startswith("#"))
+        return _table_page(headers, csv.reader(source, delimiter=delimiter), offset, limit, has_header)
+
+
+def inspect_source_file(path: Path, offset: int = 0, limit: int = 100) -> dict[str, Any]:
+    if path.suffix.lower() in TABLE_SUFFIXES:
+        return {"kind": "table", "size_bytes": path.stat().st_size, **read_table_page(path, offset, limit)}
+    if path.suffix.lower() == ".json":
+        with path.open("r", encoding="utf-8-sig", errors="replace") as handle:
+            preview = handle.read(64 * 1024)
+        return {"kind": "json", "size_bytes": path.stat().st_size, "text": preview, "truncated": path.stat().st_size > len(preview.encode("utf-8"))}
+    array = _array(path)
+    if array.ndim == 1:
+        array = array[:, None]
+    if array.ndim > 2:
+        array = array.reshape(array.shape[0], -1)
+    values = array[offset:offset + limit]
+    rows = [[float(value) if np.isfinite(value) else None for value in row] for row in values]
+    return {
+        "kind": "array",
+        "size_bytes": path.stat().st_size,
+        "shape": list(array.shape),
+        "dtype": str(array.dtype),
+        "columns": [f"channel_{index}" for index in range(array.shape[1])],
+        "rows": rows,
+        "total": int(array.shape[0]),
+    }
+
+
+def _table_page(headers: list[str], rows, offset: int, limit: int, has_header: bool = False) -> dict[str, Any]:
+    if has_header:
+        next(rows, None)
+    page: list[list[str]] = []
+    total = 0
+    for row in rows:
+        values = [str(value).strip() for value in row]
+        if not values:
+            continue
+        if total >= offset and len(page) < limit:
+            page.append(values)
+        total += 1
+    return {"columns": headers, "rows": page, "total": total}
 
 
 def _matlab_matrix(path: Path) -> np.ndarray:
@@ -267,7 +360,7 @@ def probe_path(path: Path, dataset_name: str = "") -> dict[str, Any]:
         suffix = item.suffix.lower()
         entry: dict[str, Any] = {"file": relative, "kind": suffix.lstrip("."), "size_bytes": item.stat().st_size}
         try:
-            if suffix in TEXT_SUFFIXES:
+            if suffix in TABLE_SUFFIXES:
                 layout = _archive_layout(item)
                 headers, rows = _read_table(item, max_rows=5)
                 metadata = layout["metadata"] if layout else {}
@@ -317,6 +410,15 @@ def probe_zip(path: Path, dataset_name: str = "") -> dict[str, Any]:
                     with archive.open(info) as stream:
                         text = stream.read(256 * 1024).decode("utf-8-sig", errors="replace")
                     entry.update(_probe_text(text, suffix))
+                elif suffix == ".parquet":
+                    import pyarrow as arrow
+                    import pyarrow.parquet as parquet
+
+                    table = parquet.read_table(arrow.BufferReader(archive.read(info)))
+                    headers = list(table.column_names)
+                    preview_rows = [["" if value is None else str(value) for value in row.values()] for row in table.slice(0, 5).to_pylist()]
+                    numeric = [field.name for field in table.schema if arrow.types.is_integer(field.type) or arrow.types.is_floating(field.type)]
+                    entry.update({"rows": table.num_rows, "columns": headers, "numeric_columns": numeric, "preview": preview_rows, "format": "parquet"})
                 else:
                     entry.update({"shape": None, "dtype": "deferred", "numeric_columns": []})
             except Exception as exc:
@@ -347,6 +449,34 @@ def _resolve_columns(headers: list[str], configured: list[Any] | None) -> list[i
 
 def _load_source(path: Path, mapping: dict[str, Any]) -> tuple[np.ndarray, list[str] | None, list[str]]:
     suffix = path.suffix.lower()
+    if suffix == ".parquet":
+        import pyarrow as arrow
+        import pyarrow.parquet as parquet
+
+        headers = list(parquet.ParquetFile(path).schema.names)
+        configured = mapping.get("channel_columns") or []
+        channel_names = []
+        for value in configured:
+            if isinstance(value, int) or str(value).isdigit():
+                index = int(value)
+                if 0 <= index < len(headers):
+                    channel_names.append(headers[index])
+            elif value in headers:
+                channel_names.append(value)
+        label_name = mapping.get("label_column")
+        if not channel_names:
+            schema = parquet.ParquetFile(path).schema_arrow
+            channel_names = [name for name in headers if name != label_name and (arrow.types.is_integer(schema.field(name).type) or arrow.types.is_floating(schema.field(name).type))]
+        if not channel_names:
+            raise ValueError(f"Parquet 文件没有选定的数值通道: {path.name}")
+        selected_columns = list(dict.fromkeys([*channel_names, *([label_name] if label_name in headers else [])]))
+        table = parquet.read_table(path, columns=selected_columns)
+        maximum = int(mapping.get("_max_samples") or 0)
+        if maximum:
+            table = table.slice(0, maximum)
+        matrix = np.column_stack([table[name].to_numpy(zero_copy_only=False) for name in channel_names]).astype(np.float32, copy=False)
+        labels = [str(value) for value in table[label_name].to_pylist()] if label_name in headers else None
+        return matrix, labels, channel_names
     if suffix in TEXT_SUFFIXES:
         archive = _archive_layout(path, mapping)
         headers, _ = _read_table(path, max_rows=6, mapping=mapping)
@@ -487,4 +617,5 @@ def build_normalized_dataset(source: Path, output: Path, mapping: dict[str, Any]
             "role": configured.get("role") or "signal",
             "unit": configured.get("unit") or "",
         })
-    return {"format": "gearsense_normalized_v2", "sample_rate_hz": sample_rate, "window": window, "hop_length": hop, "channel_count": len(channel_descriptions), "channels": channel_descriptions, "source_shapes": source_shapes, "segment_count": len(records), "file_count": len({record["file"] for record in records}), "group_count": len({record["group_id"] for record in records}), "classes": [{"id": label, "name": label, "segments": sum(record["cls"] == label for record in records)} for label in sorted({record["cls"] for record in records})], "validation": {"status": "validated", "errors": []}}
+    recorded_duration = sum(shape["shape"][0] for shape in source_shapes) / sample_rate if sample_rate > 0 else 0
+    return {"format": "gearsense_normalized_v2", "sample_rate_hz": sample_rate, "duration_s": round(recorded_duration, 1), "window": window, "hop_length": hop, "channel_count": len(channel_descriptions), "channels": channel_descriptions, "source_shapes": source_shapes, "segment_count": len(records), "file_count": len({record["file"] for record in records}), "group_count": len({record["group_id"] for record in records}), "classes": [{"id": label, "name": label, "segments": sum(record["cls"] == label for record in records)} for label in sorted({record["cls"] for record in records})], "validation": {"status": "validated", "errors": []}}

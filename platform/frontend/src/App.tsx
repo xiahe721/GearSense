@@ -4,9 +4,23 @@ import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 import { BarChart3, ChevronLeft, ChevronRight, Database, Settings2, X } from "lucide-react";
 import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import {
   completeUpload,
   createUpload,
   Dataset,
+  DatasetSegment,
+  DatasetSegments,
   DatasetProbe,
   DatasetPreview,
   Job,
@@ -14,6 +28,7 @@ import {
   probeUpload,
   previewUpload,
   request,
+  SignalPreview,
   signIn,
   uploadFile,
   User,
@@ -38,7 +53,7 @@ type Page =
   | "admin";
 const nav: Array<[Page, string, string]> = [
   ["dashboard", "概览", "dashboard"],
-  ["datasets", "数据集", "storage"],
+  ["datasets", "数据总览", "storage"],
   ["dataset-import", "导入数据集", "upload"],
   ["workflow", "训练工作流", "auto_awesome"],
   ["jobs", "任务与评估", "monitor-heart"],
@@ -66,6 +81,31 @@ function NavIcon({ name }: { name: string }) {
 function routeToPage(pathname: string): Page {
   const value = pathname.replace(/^\/+/, "") as Page;
   return nav.some(([id]) => id === value) ? value : "dashboard";
+}
+
+const jobStatusLabels: Record<string, string> = {
+  queued: "排队中",
+  running: "运行中",
+  completed: "已完成",
+  failed: "失败",
+  cancelled: "已取消",
+};
+
+function jobStatusLabel(status: string) {
+  return jobStatusLabels[status] ?? status;
+}
+
+function jobStageLabel(job: Pick<Job, "status" | "stage">) {
+  const stage = job.stage?.trim();
+  return stage && stage !== job.status && stage !== jobStatusLabel(job.status)
+    ? stage
+    : "";
+}
+
+function jobStatusDescription(job: Pick<Job, "status" | "progress">) {
+  return job.status === "running" && job.progress > 0
+    ? `${jobStatusLabel(job.status)} ${job.progress}%`
+    : jobStatusLabel(job.status);
 }
 
 function ThemeIcon({ theme }: { theme: ThemePreference }) {
@@ -522,7 +562,13 @@ function App() {
         {page === "dashboard" && (
           <Dashboard go={setPage} canTrain={user.role !== "viewer"} />
         )}
-        {page === "datasets" && <Datasets user={user} onImport={() => setPage("dataset-import")} />}
+        {page === "datasets" && <Datasets user={user} onImport={() => setPage("dataset-import")} onTrain={(datasetId, selection) => {
+          const params = new URLSearchParams({ dataset: datasetId });
+          selection.classes.forEach((value) => params.append("class", value));
+          selection.groups.forEach((value) => params.append("group", value));
+          if (Object.keys(selection.metadata).length) params.set("meta", JSON.stringify(selection.metadata));
+          navigate(`/workflow?${params.toString()}`);
+        }} />}
         {page === "dataset-import" && <DatasetImportWizard user={user} onBack={() => setPage("datasets")} onComplete={() => { setImportDraftActive(false); setPage("datasets", true); }} onDirtyChange={setImportDraftActive} />}
         {page === "workflow" && (
           <Workflow onSubmitted={() => setPage("jobs")} />
@@ -624,12 +670,11 @@ function Stat({ label, value }: { label: string; value: string | number }) {
     <div className="stat">
       <span>{label}</span>
       <strong>{value}</strong>
-      <small>平台状态</small>
     </div>
   );
 }
 
-function Datasets({ user, onImport }: { user: User; onImport: () => void }) {
+function Datasets({ user, onImport, onTrain }: { user: User; onImport: () => void; onTrain: (datasetId: string, selection: { classes: string[]; groups: string[]; metadata: Record<string, string> }) => void }) {
   const data = useQuery({
     queryKey: ["datasets"],
     queryFn: () => request<Dataset[]>("/api/v1/datasets/versions"),
@@ -644,7 +689,7 @@ function Datasets({ user, onImport }: { user: User; onImport: () => void }) {
     <section className="page">
       <div className="heading">
         <div>
-          <h2>数据集概览</h2>
+          <h2>数据总览</h2>
           <p>查看已登记的数据集版本、类别分布、切分统计和信号预览。</p>
         </div>
         {user.role !== "viewer" && <mdui-button variant="filled" onClick={onImport}>{createElement("mdui-icon-upload", { slot: "icon" })}导入数据集</mdui-button>}
@@ -653,13 +698,13 @@ function Datasets({ user, onImport }: { user: User; onImport: () => void }) {
         <div className="list">
           {data.data?.length ? data.data.map((item) => (
             <mdui-button variant="text" className={`row selectable ${selected === item.id ? "selected" : ""}`} key={item.id} onClick={() => setSelected(item.id)}>
-              <div><b>{item.name}</b><small>{item.dataset_id} · {item.version} · {item.source_type}</small></div>
+              <div className="dataset-version-copy"><b>{item.name}</b><small>{item.dataset_id} · {item.version} · {item.source_type}</small></div>
               <span className="status completed">{item.status}</span>
             </mdui-button>
           )) : <Notice>还没有登记的数据集版本。点击右上角开始导入。</Notice>}
         </div>
       </Panel>
-      {selected && detail.data && <DatasetDetail dataset={detail.data} />}
+      {selected && detail.data && <DatasetDetail key={selected} dataset={detail.data} canTrain={user.role !== "viewer"} onTrain={(selection) => onTrain(selected, selection)} />}
     </section>
   );
 }
@@ -974,30 +1019,97 @@ function DatasetImportWizard({ user, onBack, onComplete, onDirtyChange }: { user
     </section>
   );
 }
-function DatasetDetail({ dataset }: { dataset: Dataset }) {
+function DatasetDetail({ dataset, canTrain, onTrain }: { dataset: Dataset; canTrain: boolean; onTrain: (selection: { classes: string[]; groups: string[]; metadata: Record<string, string> }) => void }) {
   const overview = dataset.manifest.overview ?? dataset.manifest;
-  const signal = useQuery({
-    queryKey: ["signal", dataset.id],
-    queryFn: () =>
-      request<{ values: number[]; file: string; channel: number }>(
-        `/api/v1/datasets/${dataset.id}/signal?channel=5`,
-      ),
-    enabled: Boolean(overview.segment_count),
+  const [classFilters, setClassFilters] = useState<string[]>([]);
+  const [groupFilters, setGroupFilters] = useState<string[]>([]);
+  const [splitFilter, setSplitFilter] = useState("all");
+  const [metadataFilters, setMetadataFilters] = useState<Record<string, string>>({});
+  const [search, setSearch] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [view, setView] = useState<"segments" | "files">("segments");
+  const [selectedRow, setSelectedRow] = useState<DatasetSegment | null>(null);
+  const [selectedChannel, setSelectedChannel] = useState(0);
+  const [signalMode, setSignalMode] = useState<"waveform" | "spectrum">("waveform");
+  const classes = (overview.classes ?? []).map((item: any) =>
+    typeof item === "string"
+      ? { id: item, name: item, segments: 0 }
+      : item,
+  );
+  const channels = (overview.channels ?? []).map((item: any, index: number) =>
+    typeof item === "string"
+      ? { id: `ch_${index}`, name: item, source_column: item, role: "signal", unit: "" }
+      : item,
+  );
+  const segmentParams = new URLSearchParams({ limit: "100", offset: String(offset) });
+  classFilters.forEach((value) => segmentParams.append("class", value));
+  groupFilters.forEach((value) => segmentParams.append("group", value));
+  if (splitFilter !== "all") segmentParams.set("split", splitFilter);
+  if (search.trim()) segmentParams.set("search", search.trim());
+  const activeMetadataFilters = Object.fromEntries(Object.entries(metadataFilters).filter(([, value]) => value));
+  const activeMetadataFilterKey = JSON.stringify(activeMetadataFilters);
+  if (Object.keys(activeMetadataFilters).length) segmentParams.set("meta", activeMetadataFilterKey);
+  const segments = useQuery({
+    queryKey: ["dataset-segments", dataset.id, classFilters, groupFilters, splitFilter, search, activeMetadataFilterKey, offset],
+    queryFn: () => request<DatasetSegments>(`/api/v1/datasets/${dataset.id}/segments?${segmentParams.toString()}`),
+    enabled: Boolean(dataset.id),
   });
-  const classes = overview.classes ?? [];
+  useEffect(() => {
+    setSelectedRow(null);
+  }, [dataset.id, classFilters, groupFilters, splitFilter, activeMetadataFilterKey, search, offset]);
+  const activeRow = selectedRow ?? segments.data?.rows[0] ?? null;
+  const signal = useQuery({
+    queryKey: ["signal", dataset.id, activeRow?.id, selectedChannel],
+    queryFn: () => {
+      const params = new URLSearchParams({ channel: String(selectedChannel) });
+      if (activeRow) {
+        params.set("file", activeRow.file);
+        params.set("start", String(activeRow.start));
+        params.set("length", String(activeRow.length));
+      }
+      return request<SignalPreview>(`/api/v1/datasets/${dataset.id}/signal?${params.toString()}`);
+    },
+    enabled: Boolean(activeRow) && channels.length > 0,
+  });
+  const classChart = (segments.data?.summary.classes ?? classes.map((item: any) => ({ name: String(item.id ?? item.name), count: Number(item.segments ?? item.count ?? 0), train: Number(item.train ?? 0), gap: Number(item.gap ?? 0), test: Number(item.test ?? 0) }))).map((item: any) => ({
+    name: String(classes.find((entry: any) => String(entry.id) === String(item.name))?.name ?? item.name),
+    count: Number(item.count),
+    train: Number(item.train ?? 0),
+    gap: Number(item.gap ?? 0),
+    test: Number(item.test ?? 0),
+  }));
+  const splitChart = (segments.data?.summary.splits ?? ["train", "gap", "test"].map((key) => ({ name: key, count: Number(overview.split?.[key] ?? 0) }))).map((item: any) => ({
+    name: item.name === "train" ? "训练" : item.name === "gap" ? "间隔" : "测试",
+    count: Number(item.count),
+  }));
+  const classFacetOptions: string[] = segments.data?.facets.classes ?? classes.map((item: any) => String(item.id));
+  function resetFilters() {
+    setClassFilters([]);
+    setGroupFilters([]);
+    setSplitFilter("all");
+    setMetadataFilters({});
+    setSearch("");
+    setOffset(0);
+  }
+  function chooseRow(row: DatasetSegment) {
+    setSelectedRow(row);
+    setView("segments");
+  }
   return (
     <div className="detail-stack">
-      <Panel title="数据集概览">
+      <Panel title="数据集概览" action={<span className="status completed">{dataset.status}</span>}>
         <div className="detail-stats">
-          <Stat label="片段数" value={overview.segment_count ?? 0} />
+          <Stat label="片段数" value={overview.segment_count ?? "未提供"} />
           <Stat
             label="文件数"
             value={overview.file_count ?? dataset.manifest.file_count ?? 0}
           />
-          <Stat label="采样率" value={`${overview.sampling_rate ?? 5120} Hz`} />
-          <Stat label="窗口" value={overview.window ?? "-"} />
+          <Stat label="采样率" value={(overview.sample_rate_hz ?? overview.sampling_rate) != null ? `${overview.sample_rate_hz ?? overview.sampling_rate} Hz` : "未提供"} />
+          <Stat label="窗口" value={overview.window ?? "未提供"} />
+          <Stat label="类别" value={classes.length || "未提供"} />
+          <Stat label="通道" value={overview.channel_count ?? (channels.length || "未提供")} />
         </div>
-        <div className="metadata-grid">
+          <div className="metadata-grid">
           <div>
             <b>来源</b>
             <span>{dataset.source_type}</span>
@@ -1014,77 +1126,163 @@ function DatasetDetail({ dataset }: { dataset: Dataset }) {
             <b>切分</b>
             <span>
               {overview.split
-                ? `训练 ${overview.split.train} / 测试 ${overview.split.test}`
+                ? `训练 ${overview.split.train ?? 0} / 间隔 ${overview.split.gap ?? 0} / 测试 ${overview.split.test ?? 0}`
                 : "未提供"}
             </span>
           </div>
+          <div>
+            <b>数据时长</b>
+            <span>{overview.duration_s != null && Number.isFinite(Number(overview.duration_s)) ? `${Number(overview.duration_s).toLocaleString()} s` : "未提供"}</span>
+          </div>
+          <div>
+            <b>分组数</b>
+            <span>{overview.group_count ?? "未提供"}</span>
+          </div>
         </div>
+        {canTrain && <div className="dataset-actions"><span className="muted">当前类别、工作条件和元数据筛选将带入训练配置。</span><mdui-button variant="filled" onClick={() => onTrain({ classes: classFilters, groups: groupFilters, metadata: activeMetadataFilters })}>{createElement("mdui-icon-auto-awesome", { slot: "icon" })}使用此组合配置训练</mdui-button></div>}
       </Panel>
-      <div className="grid">
+      <div className="grid eda-chart-grid">
         <Panel title="类别分布">
-          <div className="list">
-            {classes.map((item: any) => (
-              <div className="row" key={item.id}>
-                <div>
-                  <span>{item.name ?? item.id}</span>
-                  <small>
-                    训练 {item.train ?? "-"} · 测试 {item.test ?? "-"}
-                  </small>
-                </div>
-                <strong>{item.segments ?? item.count ?? 0}</strong>
-              </div>
-            ))}
-          </div>
+          <div className="eda-chart" style={{ height: `${Math.min(440, Math.max(240, classChart.length * 32))}px` }}><ResponsiveContainer width="100%" height="100%">
+            <BarChart data={classChart} layout="vertical" margin={{ top: 8, right: 16, left: 4, bottom: 8 }}>
+              <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="rgb(var(--mdui-color-outline-variant))" />
+              <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: "rgb(var(--mdui-color-on-surface-variant))" }} />
+              <YAxis type="category" dataKey="name" width={124} tick={{ fontSize: 10, fill: "rgb(var(--mdui-color-on-surface-variant))" }} />
+              <Tooltip formatter={(value, name) => [value, name === "train" ? "训练" : name === "gap" ? "间隔" : "测试"]} />
+              <Legend formatter={(value) => value === "train" ? "训练" : value === "gap" ? "间隔" : "测试"} />
+              <Bar dataKey="train" stackId="split" fill="rgb(var(--mdui-color-primary))" />
+              <Bar dataKey="gap" stackId="split" fill="rgb(var(--mdui-color-tertiary))" />
+              <Bar dataKey="test" stackId="split" fill="rgb(var(--mdui-color-secondary))" radius={[0, 4, 4, 0]} />
+            </BarChart>
+          </ResponsiveContainer></div>
         </Panel>
-        <Panel title="通道统计">
-          <div className="list">
-            {(overview.channel_stats ?? []).map((item: any) => (
-              <div className="row" key={item.channel}>
-                <span>{item.channel}</span>
-                <small>
-                  μ {Number(item.mean ?? 0).toFixed(3)} · σ{" "}
-                  {Number(item.std ?? 0).toFixed(3)}
-                </small>
-              </div>
-            ))}
-          </div>
-        </Panel>
-        <Panel title="信号预览">
-          <div className="signal-preview">
-            {signal.data ? (
-              <SignalChart values={signal.data.values} />
-            ) : (
-              <span className="muted">该数据集暂无可预览信号。</span>
-            )}
-          </div>
+        <Panel title="切分分布">
+          <div className="eda-chart"><ResponsiveContainer width="100%" height={240}>
+            <BarChart data={splitChart} margin={{ top: 8, right: 8, left: -18, bottom: 8 }}>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgb(var(--mdui-color-outline-variant))" />
+              <XAxis dataKey="name" tick={{ fontSize: 12, fill: "rgb(var(--mdui-color-on-surface-variant))" }} />
+              <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "rgb(var(--mdui-color-on-surface-variant))" }} />
+              <Tooltip formatter={(value) => [value, "片段"]} />
+              <Bar dataKey="count" fill="rgb(var(--mdui-color-tertiary))" radius={[4, 4, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer></div>
         </Panel>
       </div>
+      <Panel title="信号与统计" action={<div className="inline-controls">
+        <div className="segmented compact-segmented">
+          <mdui-button variant={signalMode === "waveform" ? "filled" : "text"} className="compact" onClick={() => setSignalMode("waveform")}>时域</mdui-button>
+          <mdui-button variant={signalMode === "spectrum" ? "filled" : "text"} className="compact" onClick={() => setSignalMode("spectrum")}>频谱</mdui-button>
+        </div>
+        <label className="inline-field">通道
+          <select value={selectedChannel} onChange={(event) => setSelectedChannel(Number(event.target.value))}>
+            {channels.map((channel: any, index: number) => <option key={channel.id ?? index} value={index}>{channel.name ?? channel.source_column ?? `通道 ${index + 1}`}</option>)}
+          </select>
+        </label>
+      </div>}>
+        <div className="signal-analysis">
+          <div className="signal-plot-stack">
+            <div className="signal-preview signal-chart-large">
+            {signal.data ? <SignalChart points={signalMode === "waveform"
+              ? signal.data.values.map((value, index) => ({ x: signal.data!.times_s[index], y: value }))
+              : signal.data.spectrum.map((point) => ({ x: point.frequency_hz ?? point.frequency_per_sample ?? 0, y: point.amplitude }))}
+              xLabel={signalMode === "waveform" ? "时间 (s)" : `频率 (${signal.data.frequency_unit})`}
+            /> : <span className="muted">选择一个分段记录以查看信号预览。</span>}
+            </div>
+            <div className="signal-distribution">
+              <b>幅值分布</b>
+              {signal.data?.histogram.length ? <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={signal.data.histogram} margin={{ top: 8, right: 12, left: 0, bottom: 4 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgb(var(--mdui-color-outline-variant))" />
+                  <XAxis dataKey="value" type="number" domain={["dataMin", "dataMax"]} tick={{ fontSize: 10, fill: "rgb(var(--mdui-color-on-surface-variant))" }} />
+                  <YAxis allowDecimals={false} width={48} tick={{ fontSize: 10, fill: "rgb(var(--mdui-color-on-surface-variant))" }} />
+                  <Tooltip labelFormatter={(value) => `幅值 ${Number(value).toPrecision(5)}`} formatter={(value) => [value, "样本数"]} />
+                  <Bar dataKey="count" fill="rgb(var(--mdui-color-tertiary))" />
+                </BarChart>
+              </ResponsiveContainer> : <span className="muted">暂无有效信号样本。</span>}
+            </div>
+          </div>
+          <div className="signal-summary">
+            <div><b>当前记录</b><span>{signal.data?.file ?? activeRow?.file ?? "未选择"}</span></div>
+            <div><b>区间</b><span>{signal.data ? `${signal.data.start} – ${signal.data.start + signal.data.length}` : "—"}</span></div>
+            <div><b>均值 / 标准差</b><span>{signal.data ? `${formatMeasure(signal.data.summary.mean)} / ${formatMeasure(signal.data.summary.std)}` : "—"}</span></div>
+            <div><b>范围 / RMS</b><span>{signal.data ? `${formatMeasure(signal.data.summary.min)} … ${formatMeasure(signal.data.summary.max)} / ${formatMeasure(signal.data.summary.rms)}` : "—"}</span></div>
+            <div><b>偏度 / 超额峭度</b><span>{signal.data ? `${formatMeasure(signal.data.summary.skewness, 3)} / ${formatMeasure(signal.data.summary.kurtosis, 3)}` : "—"}</span></div>
+            <div><b>峰值因子 / |幅值| P95</b><span>{signal.data ? `${formatMeasure(signal.data.summary.crest_factor, 3)} / ${formatMeasure(signal.data.summary.p95_abs)}` : "—"}</span></div>
+            <div><b>有效 / 非有限样本</b><span>{signal.data ? `${signal.data.summary.valid_samples.toLocaleString()} / ${signal.data.summary.non_finite_samples.toLocaleString()}` : "—"}</span></div>
+          </div>
+        </div>
+      </Panel>
+      <Panel title="数据表" action={<div className="segmented compact-segmented">
+        <mdui-button variant={view === "segments" ? "filled" : "text"} className="compact" onClick={() => setView("segments")}>分段记录</mdui-button>
+        <mdui-button variant={view === "files" ? "filled" : "text"} className="compact" onClick={() => setView("files")}>源文件</mdui-button>
+      </div>}>
+        {view === "segments" ? <>
+          <div className="eda-filters">
+            <MultiValueFilter label="类别" options={classFacetOptions} values={classFilters} onChange={(values) => { setClassFilters(values); setOffset(0); }} />
+            <MultiValueFilter label="工作条件 / 分组" options={segments.data?.facets.groups ?? []} values={groupFilters} onChange={(values) => { setGroupFilters(values); setOffset(0); }} />
+            <label>切分<select value={splitFilter} onChange={(event) => { setSplitFilter(event.target.value); setOffset(0); }}><option value="all">全部切分</option>{(segments.data?.facets.splits ?? ["train", "gap", "test"]).map((value) => <option key={value} value={value}>{value === "train" ? "训练" : value === "gap" ? "间隔" : "测试"}</option>)}</select></label>
+            {Object.entries(segments.data?.metadata_facets ?? {}).map(([key, values]) => <label key={key}>{key}<select value={metadataFilters[key] ?? ""} onChange={(event) => { setMetadataFilters((current) => ({ ...current, [key]: event.target.value })); setOffset(0); }}><option value="">全部</option>{values.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>)}
+            <label className="search-field">搜索<input value={search} placeholder="文件、类别或分组" onChange={(event) => { setSearch(event.target.value); setOffset(0); }} /></label>
+            <mdui-button variant="text" className="compact" onClick={resetFilters}>{createElement("mdui-icon-refresh", { slot: "icon" })}重置</mdui-button>
+          </div>
+          {segments.isError && <Notice tone="error">{segments.error instanceof Error ? segments.error.message : "数据表读取失败"}</Notice>}
+          {segments.isLoading ? <div className="eda-table-state">正在读取数据表…</div> : !segments.data?.rows.length ? <div className="eda-table-state">没有符合条件的记录。</div> : <div className="table-scroll eda-table-scroll"><table><thead><tr><th>文件</th><th>类别</th><th>分组</th><th>切分</th><th>起点</th><th>长度</th><th>采样率</th>{Object.keys(segments.data.metadata_facets ?? {}).map((key) => <th key={key}>{key}</th>)}</tr></thead><tbody>
+            {(segments.data?.rows ?? []).map((row) => <tr key={row.id} tabIndex={0} aria-selected={selectedRow?.id === row.id} className={selectedRow?.id === row.id ? "selected-row" : ""} onClick={() => chooseRow(row)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); chooseRow(row); } }}><td title={row.file}>{row.file}</td><td>{row.label}</td><td>{row.group || "—"}</td><td>{row.split === "train" ? "训练" : row.split === "gap" ? "间隔" : "测试"}</td><td>{row.start.toLocaleString()}</td><td>{row.length.toLocaleString()}</td><td>{row.sample_rate_hz ? `${row.sample_rate_hz} Hz` : "—"}</td>{Object.keys(segments.data?.metadata_facets ?? {}).map((key) => <td key={key}>{row.metadata[key] ?? "—"}</td>)}</tr>)}
+          </tbody></table></div>}
+          <div className="table-footer"><span>显示 {segments.data?.rows.length ?? 0} / {segments.data?.total ?? 0} 条记录</span><div className="row-actions"><mdui-button variant="text" className="compact" disabled={offset === 0 ? true : undefined} onClick={() => setOffset(Math.max(0, offset - 100))}>上一页</mdui-button><mdui-button variant="text" className="compact" disabled={offset + 100 >= (segments.data?.total ?? 0) ? true : undefined} onClick={() => setOffset(offset + 100)}>下一页</mdui-button></div></div>
+        </> : <div className="table-scroll eda-table-scroll"><table><thead><tr><th>源文件</th><th>片段</th><th>类别</th><th>分组</th></tr></thead><tbody>{(segments.data?.files ?? []).map((file) => <tr key={file.file}><td>{file.file}</td><td>{file.segments.toLocaleString()}</td><td>{file.classes.join("、")}</td><td>{file.groups.join("、") || "—"}</td></tr>)}</tbody></table></div>}
+      </Panel>
+      <Panel title="通道定义">
+        {channels.length ? <div className="table-scroll"><table><thead><tr><th>通道</th><th>来源字段</th><th>角色</th><th>单位</th></tr></thead><tbody>{channels.map((channel: any, index: number) => <tr key={channel.id ?? index}><td>{channel.name ?? `通道 ${index + 1}`}</td><td>{channel.source_column ?? "—"}</td><td>{channel.role ?? "signal"}</td><td>{channel.unit || "—"}</td></tr>)}</tbody></table></div> : <Notice>该数据集没有保存通道定义。</Notice>}
+      </Panel>
     </div>
   );
 }
-function SignalChart({ values }: { values: number[] }) {
-  const min = Math.min(...values),
-    max = Math.max(...values);
-  const points = values
-    .map(
-      (value, index) =>
-        `${(index / Math.max(values.length - 1, 1)) * 100},${100 - ((value - min) / Math.max(max - min, 1e-9)) * 100}`,
-    )
-    .join(" ");
+function MultiValueFilter({ label, options, values, onChange }: { label: string; options: string[]; values: string[]; onChange: (values: string[]) => void }) {
   return (
-    <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-label="信号预览">
-      <polyline
-        points={points}
-        fill="none"
-        stroke="#315a45"
-        strokeWidth="1.2"
-        vectorEffect="non-scaling-stroke"
-      />
-    </svg>
+    <details className="eda-multi-filter">
+      <summary>
+        <span>{label}</span>
+        <small>{values.length ? `已选 ${values.length}` : "全部"}</small>
+      </summary>
+      <div className="eda-multi-options" role="group" aria-label={label}>
+        {options.length ? options.map((value) => (
+          <label key={value} title={value}>
+            <input
+              type="checkbox"
+              checked={values.includes(value)}
+              onChange={(event) => onChange(event.target.checked ? [...values, value] : values.filter((item) => item !== value))}
+            />
+            <span>{value}</span>
+          </label>
+        )) : <span className="muted">没有可筛选项</span>}
+        {values.length > 0 && <button type="button" className="eda-filter-clear" onClick={() => onChange([])}>清除选择</button>}
+      </div>
+    </details>
+  );
+}
+
+function formatMeasure(value: number | null | undefined, digits = 4) {
+  return typeof value === "number" && Number.isFinite(value) ? value.toFixed(digits) : "—";
+}
+
+function SignalChart({ points, xLabel }: { points: Array<{ x: number; y: number | null }>; xLabel: string }) {
+  const data = points;
+  return (
+    <ResponsiveContainer width="100%" height="100%">
+      <LineChart data={data} margin={{ top: 8, right: 12, left: 0, bottom: 4 }}>
+        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgb(var(--mdui-color-outline-variant))" />
+        <XAxis dataKey="x" type="number" domain={["dataMin", "dataMax"]} tick={{ fontSize: 10, fill: "rgb(var(--mdui-color-on-surface-variant))" }} label={{ value: xLabel, position: "insideBottom", offset: -2, fontSize: 10 }} />
+        <YAxis width={64} tick={{ fontSize: 10, fill: "rgb(var(--mdui-color-on-surface-variant))" }} />
+        <Tooltip labelFormatter={(value) => `${xLabel.split(" (")[0]} ${Number(value).toPrecision(5)}`} formatter={(value) => [Number(value).toPrecision(5), "幅值"]} />
+        <Line dataKey="y" type="linear" dot={false} connectNulls={false} stroke="rgb(var(--mdui-color-primary))" strokeWidth={1.5} isAnimationActive={false} />
+      </LineChart>
+    </ResponsiveContainer>
   );
 }
 
 function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
+  const location = useLocation();
   const datasets = useQuery({
     queryKey: ["datasets"],
     queryFn: () => request<Dataset[]>("/api/v1/datasets/versions"),
@@ -1097,7 +1295,18 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
       ),
   });
   const [step, setStep] = useState(1);
-  const [dataset, setDataset] = useState("");
+  const [dataset, setDataset] = useState(() => new URLSearchParams(location.search).get("dataset") ?? "");
+  const [selectedClasses] = useState(() => new URLSearchParams(location.search).getAll("class"));
+  const [selectedDataGroups] = useState(() => new URLSearchParams(location.search).getAll("group"));
+  const [selectedMetadata] = useState<Record<string, string>>(() => {
+    try {
+      const value = new URLSearchParams(location.search).get("meta");
+      const parsed = value ? JSON.parse(value) : {};
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  });
   const [featureMode, setFeatureMode] = useState("compact");
   const [groups, setGroups] = useState(["channel_std", "impulse", "spectrum"]);
   const [channels, setChannels] = useState<number[]>([]);
@@ -1112,6 +1321,12 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
   const selectedDataset = datasets.data?.find((item) => item.id === dataset);
   const selectedOverview =
     selectedDataset?.manifest.overview ?? selectedDataset?.manifest;
+  const dataSelectionParts = [
+    selectedClasses.length ? `类别 ${selectedClasses.join("、")}` : "",
+    selectedDataGroups.length ? `分组 ${selectedDataGroups.join("、")}` : "",
+    ...Object.entries(selectedMetadata).map(([key, value]) => `${key} ${value}`),
+  ].filter(Boolean);
+  const dataSelectionSummary = dataSelectionParts.join(" · ") || "全部数据";
   const manifestChannels = Array.isArray(selectedOverview?.channels)
     ? selectedOverview.channels
     : [];
@@ -1157,6 +1372,9 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
           name,
           config: {
             dataset_version_id: dataset,
+            class_filter: selectedClasses,
+            group_filter: selectedDataGroups,
+            metadata_filter: selectedMetadata,
             model_id: model,
             feature_mode: featureMode,
             feature_groups: groups,
@@ -1175,6 +1393,9 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
           name,
           workflow_id: workflow.id,
           dataset_version_id: dataset,
+          class_filter: selectedClasses,
+          group_filter: selectedDataGroups,
+          metadata_filter: selectedMetadata,
           model_id: model,
           feature_mode: featureMode,
           feature_groups: groups,
@@ -1250,6 +1471,7 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
                     采样率 {selectedOverview?.sampling_rate_hz ?? selectedOverview?.sampling_rate ?? 5120} Hz · 窗口{" "}
                     {selectedOverview?.window ?? "—"}
                   </span>
+                  {dataSelectionParts.length > 0 && <span>数据组合：{dataSelectionSummary}</span>}
                 </div>
               )}
             </>
@@ -1425,6 +1647,7 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
                   {datasets.data?.find((item) => item.id === dataset)?.name ??
                     "未选择"}
                 </span>
+                <span>数据组合：{dataSelectionSummary}</span>
                 <span>
                   预处理：{preprocessing} · 切分：{splitStrategy}
                 </span>
@@ -1488,10 +1711,15 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
 
 function Jobs({ user }: { user: User }) {
   const location = useLocation();
+  const navigate = useNavigate();
+  const detailRef = useRef<HTMLDivElement | null>(null);
   const data = useQuery({
     queryKey: ["jobs"],
     queryFn: () => request<Job[]>("/api/v1/jobs"),
-    refetchInterval: 2500,
+    refetchInterval: (query) =>
+      query.state.data?.some((job) => ["queued", "running"].includes(job.status))
+        ? 2500
+        : false,
   });
   const models = useQuery({
     queryKey: ["models"],
@@ -1501,23 +1729,146 @@ function Jobs({ user }: { user: User }) {
     () => new URLSearchParams(location.search).get("job") ?? "",
   );
   const [registerMessage, setRegisterMessage] = useState("");
+  const [jobActionMessage, setJobActionMessage] = useState("");
+  const [pendingJobActions, setPendingJobActions] = useState<Record<string, "cancel" | "retry">>({});
+  const [detailScrollSpace, setDetailScrollSpace] = useState<{
+    jobId: string;
+    height: number;
+  } | null>(null);
+  useEffect(() => {
+    setSelected(new URLSearchParams(location.search).get("job") ?? "");
+    setRegisterMessage("");
+    setJobActionMessage("");
+  }, [location.search]);
   const detail = useQuery({
     queryKey: ["job", selected],
     queryFn: () => request<Job>(`/api/v1/jobs/${selected}`),
     enabled: Boolean(selected),
-    refetchInterval: selected ? 2500 : false,
+    refetchInterval: (query) =>
+      query.state.data && ["queued", "running"].includes(query.state.data.status)
+        ? 2500
+        : false,
   });
+  useEffect(() => {
+    if (!selected || detail.isLoading || (!detail.data && !detail.isError)) return;
+    const syncScrollSpace = () => {
+      const detailElement = detailRef.current;
+      const main = document.querySelector<HTMLElement>("#app-scroll");
+      if (!detailElement || !main) return;
+      const isMobile = window.matchMedia("(max-width: 960px)").matches;
+      const scrollElement = isMobile
+        ? (document.scrollingElement as HTMLElement | null)
+        : main;
+      if (!scrollElement) return;
+      const currentSpace = detailScrollSpace?.jobId === selected ? detailScrollSpace.height : 0;
+      const rect = detailElement.getBoundingClientRect();
+      const scrollTop = isMobile ? window.scrollY : main.scrollTop;
+      const scrollportTop = isMobile ? 0 : main.getBoundingClientRect().top;
+      const contentTop = rect.top - scrollportTop + scrollTop;
+      const scrollHeight = Math.max(0, scrollElement.scrollHeight - currentSpace);
+      const viewportHeight = isMobile ? window.innerHeight : main.clientHeight;
+      const scrollMargin = isMobile ? 80 : 16;
+      const requiredHeight = Math.max(
+        0,
+        viewportHeight - (scrollHeight - contentTop) - scrollMargin,
+      );
+      const height = requiredHeight <= viewportHeight * 0.45
+        ? Math.ceil(requiredHeight)
+        : 0;
+      setDetailScrollSpace((current) =>
+        current?.jobId === selected && Math.abs(current.height - height) < 1
+          ? current
+          : { jobId: selected, height },
+      );
+    };
+    const frame = window.requestAnimationFrame(syncScrollSpace);
+    window.addEventListener("resize", syncScrollSpace);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("resize", syncScrollSpace);
+    };
+  }, [
+    selected,
+    detail.isLoading,
+    detail.isError,
+    detail.data?.id,
+    detail.data?.status,
+    Boolean(detail.data?.result),
+    detailScrollSpace,
+  ]);
+  useEffect(() => {
+    if (
+      !selected ||
+      detail.isLoading ||
+      (!detail.data && !detail.isError) ||
+      detailScrollSpace?.jobId !== selected
+    ) return;
+    const frame = window.requestAnimationFrame(() => {
+      detailRef.current?.scrollIntoView({
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+          ? "instant"
+          : "smooth",
+        block: "start",
+      });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [
+    selected,
+    detail.isLoading,
+    detail.isError,
+    detail.data?.id,
+    detail.data?.status,
+    Boolean(detail.data?.result),
+    detailScrollSpace,
+  ]);
+  function selectJob(id: string) {
+    setSelected(id);
+    setRegisterMessage("");
+    setJobActionMessage("");
+    navigate(`/jobs?job=${encodeURIComponent(id)}`);
+  }
+  function clearSelection() {
+    setSelected("");
+    setRegisterMessage("");
+    setJobActionMessage("");
+    navigate("/jobs");
+  }
   async function cancel(id: string) {
-    await request(`/api/v1/jobs/${id}/cancel`, { method: "POST" });
-    data.refetch();
-    if (selected === id) detail.refetch();
+    if (pendingJobActions[id] || data.data?.find((job) => job.id === id)?.cancel_requested) return;
+    setJobActionMessage("");
+    setPendingJobActions((current) => ({ ...current, [id]: "cancel" }));
+    try {
+      await request(`/api/v1/jobs/${id}/cancel`, { method: "POST" });
+      await Promise.all([data.refetch(), selected === id ? detail.refetch() : Promise.resolve()]);
+    } catch (err) {
+      setJobActionMessage(err instanceof Error ? err.message : "取消任务失败");
+    } finally {
+      setPendingJobActions((current) => {
+        const next = { ...current };
+        delete next[id];
+        return next;
+      });
+    }
   }
   async function retry(id: string) {
-    const next = await request<Job>(`/api/v1/jobs/${id}/retry`, {
-      method: "POST",
-    });
-    setSelected(next.id);
-    data.refetch();
+    if (pendingJobActions[id]) return;
+    setJobActionMessage("");
+    setPendingJobActions((current) => ({ ...current, [id]: "retry" }));
+    try {
+      const next = await request<Job>(`/api/v1/jobs/${id}/retry`, {
+        method: "POST",
+      });
+      selectJob(next.id);
+      await data.refetch();
+    } catch (err) {
+      setJobActionMessage(err instanceof Error ? err.message : "重试任务失败");
+    } finally {
+      setPendingJobActions((current) => {
+        const next = { ...current };
+        delete next[id];
+        return next;
+      });
+    }
   }
   async function register() {
     if (!detail.data) return;
@@ -1551,6 +1902,23 @@ function Jobs({ user }: { user: User }) {
   }
   const result = detail.data?.result;
   const metrics = result?.metrics;
+  const detailProgress = Math.max(0, Math.min(100, Number(detail.data?.progress) || 0));
+  const resultClassNames: string[] = Array.isArray(result?.classes)
+    ? result.classes.map(String)
+    : [];
+  const resultClassIds: string[] = Array.isArray(result?.class_ids)
+    ? result.class_ids.map(String)
+    : [];
+  const duplicateLabels = new Set(
+    resultClassNames.filter((label, index) => resultClassNames.indexOf(label) !== index),
+  );
+  const classNameOccurrences = new Map<string, number>();
+  const classDisplayNames = resultClassNames.map((label, index) => {
+    if (!duplicateLabels.has(label)) return label;
+    const occurrence = (classNameOccurrences.get(label) ?? 0) + 1;
+    classNameOccurrences.set(label, occurrence);
+    return `${label} (${occurrence})`;
+  });
   const registeredModel = selected
     ? models.data?.find((item) => item.job_id === selected)
     : undefined;
@@ -1563,44 +1931,64 @@ function Jobs({ user }: { user: User }) {
         </div>
       </div>
       <Panel title="训练任务">
-        <div className="list">
-          {data.data?.map((job) => (
+        <div className="list job-list">
+          {data.isLoading ? (
+            <div className="job-list-state">正在读取任务…</div>
+          ) : data.isError ? (
+            <div className="job-inline-error">
+              {data.error instanceof Error ? data.error.message : "任务列表读取失败"}
+            </div>
+          ) : data.data?.length ? data.data.map((job) => (
             <div
               className={`row selectable ${selected === job.id ? "selected" : ""}`}
               key={job.id}
-              onClick={() => setSelected(job.id)}
+              onClick={() => selectJob(job.id)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  selectJob(job.id);
+                }
+              }}
               role="button"
               tabIndex={0}
+              aria-current={selected === job.id ? "true" : undefined}
             >
               <div>
                 <b>{job.config.name ?? job.id}</b>
                 <small>
-                  {job.config.dataset_name ?? job.config.dataset_id} ·{" "}
-                  {job.stage}
+                  {job.config.dataset_name ?? job.config.dataset_id}
+                  {jobStageLabel(job) && ` · ${jobStageLabel(job)}`}
                 </small>
               </div>
               <div className="row-actions">
                 <span className={`status ${job.status}`}>
-                  {job.status === "running" ? `${job.progress}%` : job.status}
+                  {job.status === "running" ? `${job.progress}%` : jobStatusLabel(job.status)}
                 </span>
                 {["queued", "running"].includes(job.status) && (
-                  <mdui-button
-                    variant="outlined"
-                    className="compact"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      cancel(job.id);
-                    }}
-                  >
-                    {createElement("mdui-icon-cancel", { slot: "icon" })}
-                    取消
-                  </mdui-button>
+                  job.cancel_requested || pendingJobActions[job.id] === "cancel" ? (
+                    <span className="status cancelling">正在取消</span>
+                  ) : (
+                    <mdui-button
+                      variant="outlined"
+                      className="compact"
+                      onKeyDown={(event) => event.stopPropagation()}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        cancel(job.id);
+                      }}
+                    >
+                      {createElement("mdui-icon-cancel", { slot: "icon" })}
+                      取消
+                    </mdui-button>
+                  )
                 )}
                 {user.role !== "viewer" &&
                   ["failed", "cancelled"].includes(job.status) && (
                     <mdui-button
                       variant="outlined"
                       className="compact"
+                      disabled={pendingJobActions[job.id] === "retry"}
+                      onKeyDown={(event) => event.stopPropagation()}
                       onClick={(event) => {
                         event.stopPropagation();
                         retry(job.id);
@@ -1612,34 +2000,95 @@ function Jobs({ user }: { user: User }) {
                   )}
               </div>
             </div>
-          ))}
+          )) : <div className="job-list-state">还没有训练任务。</div>}
         </div>
+        {jobActionMessage && <Notice tone="error">{jobActionMessage}</Notice>}
       </Panel>
-      {detail.data && (
-        <div className="detail-stack">
+      {selected && detail.isLoading && (
+        <div className="detail-stack" ref={detailRef}>
+          <Panel
+            title="运行详情"
+            action={
+              <mdui-button variant="text" className="compact" onClick={clearSelection}>
+                {createElement(ChevronLeft, { size: 18, "aria-hidden": true })}
+                返回任务列表
+              </mdui-button>
+            }
+          >
+            <div className="job-list-state">正在读取运行详情…</div>
+          </Panel>
+        </div>
+      )}
+      {selected && detail.isError && (
+        <div className="detail-stack" ref={detailRef}>
           <Panel title="运行详情">
+            <div className="job-detail-error">
+              <div className="job-inline-error">
+                {detail.error instanceof Error ? detail.error.message : "运行详情读取失败"}
+              </div>
+              <mdui-button variant="text" onClick={clearSelection}>返回任务列表</mdui-button>
+            </div>
+          </Panel>
+        </div>
+      )}
+      {detail.data && (
+        <div className="detail-stack" ref={detailRef}>
+          <Panel
+            title="运行详情"
+            action={
+              <mdui-button variant="text" className="compact" onClick={clearSelection}>
+                {createElement(ChevronLeft, { size: 18, "aria-hidden": true })}
+                返回任务列表
+              </mdui-button>
+            }
+          >
             <div className="metadata-grid">
               <div>
                 <b>实验</b>
-                <span>{detail.data.config.name}</span>
+                <span>{detail.data.config.name ?? detail.data.id}</span>
               </div>
               <div>
                 <b>模型</b>
-                <span>{result?.model ?? detail.data.config.model_id}</span>
+                <span>{result?.model ?? detail.data.config.model_id ?? "—"}</span>
               </div>
               <div>
                 <b>数据集</b>
                 <span>
-                  {result?.dataset ?? detail.data.config.dataset_name}
+                  {result?.dataset ?? detail.data.config.dataset_name ?? detail.data.config.dataset_id ?? "—"}
                 </span>
               </div>
               <div>
                 <b>状态</b>
-                <span>
-                  {detail.data.status} · {detail.data.stage}
-                </span>
+                <span>{jobStatusDescription(detail.data)}</span>
               </div>
             </div>
+            {["queued", "running"].includes(detail.data.status) && (
+              <div className="job-progress">
+                {detail.data.status === "running" && (
+                  <>
+                    <div className="job-progress-meta">
+                      <span>训练进度</span>
+                      <strong>{detailProgress}%</strong>
+                    </div>
+                    <div
+                      className="job-progress-track"
+                      role="progressbar"
+                      aria-label="训练进度"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={detailProgress}
+                    >
+                      <span style={{ width: `${detailProgress}%` }} />
+                    </div>
+                  </>
+                )}
+                <div className="job-progress-stage">
+                  {detail.data.stage?.trim() && detail.data.stage !== detail.data.status && detail.data.stage !== jobStatusLabel(detail.data.status)
+                    ? detail.data.stage
+                    : detail.data.status === "queued" ? "等待训练资源" : "正在处理任务"}
+                </div>
+              </div>
+            )}
             {result && (
               <div className="metadata-grid">
                 <div>
@@ -1672,6 +2121,15 @@ function Jobs({ user }: { user: User }) {
             {detail.data.error && (
               <Notice tone="error">{detail.data.error}</Notice>
             )}
+            {detail.data.status === "failed" && !detail.data.error && (
+              <Notice tone="error">任务失败，但没有返回错误详情。</Notice>
+            )}
+            {detail.data.status === "completed" && !result && (
+              <Notice tone="info">任务已完成，但没有返回评估结果。</Notice>
+            )}
+            {detail.data.status === "completed" && result && !metrics && (
+              <Notice tone="info">此运行未提供评估指标。</Notice>
+            )}
           </Panel>
           {metrics && (
             <>
@@ -1687,31 +2145,36 @@ function Jobs({ user }: { user: User }) {
                 }`}
               >
                 <Panel title="混淆矩阵">
-                  <ConfusionMatrix
-                    matrix={metrics.confusion_matrix}
-                    labels={result.classes ?? []}
-                  />
+                  {Array.isArray(metrics.confusion_matrix) && metrics.confusion_matrix.length > 0 ? (
+                    <ConfusionMatrix
+                      matrix={metrics.confusion_matrix}
+                      labels={classDisplayNames}
+                      identifiers={resultClassIds}
+                    />
+                  ) : <div className="job-list-state">此运行未提供混淆矩阵。</div>}
                 </Panel>
                 <Panel title="各类别召回率">
-                  <div className="recall-list">
-                    {(metrics.recall ?? []).map(
-                      (value: number, index: number) => (
-                        <div className="recall-row" key={index}>
-                          <span>
-                            {result.classes?.[index] ?? `类别 ${index + 1}`}
-                          </span>
-                          <div className="bar">
-                            <i
-                              style={{
-                                width: `${Math.max(0, Math.min(1, value)) * 100}%`,
-                              }}
-                            />
+                  {Array.isArray(metrics.recall) && metrics.recall.length > 0 ? (
+                    <div className="recall-list">
+                      {metrics.recall.map(
+                        (value: number, index: number) => (
+                          <div className="recall-row" key={index}>
+                            <span>
+                              {classDisplayNames[index] ?? `类别 ${index + 1}`}
+                            </span>
+                            <div className="bar">
+                              <i
+                                style={{
+                                  width: `${Math.max(0, Math.min(1, value)) * 100}%`,
+                                }}
+                              />
+                            </div>
+                            <b>{(value * 100).toFixed(1)}%</b>
                           </div>
-                          <b>{(value * 100).toFixed(1)}%</b>
-                        </div>
-                      ),
-                    )}
-                  </div>
+                        ),
+                      )}
+                    </div>
+                  ) : <div className="job-list-state">此运行未提供分类召回率。</div>}
                 </Panel>
               </div>
               {result.history?.length > 0 && (
@@ -1760,6 +2223,15 @@ function Jobs({ user }: { user: User }) {
           )}
         </div>
       )}
+      {selected && detail.data && (
+        <div
+          className="detail-scroll-space"
+          aria-hidden="true"
+          style={{
+            height: `${detailScrollSpace?.jobId === selected ? detailScrollSpace.height : 0}px`,
+          }}
+        />
+      )}
     </section>
   );
 }
@@ -1768,7 +2240,9 @@ function Metric({ label, value }: { label: string; value: number }) {
     <div className="metric">
       <span>{label}</span>
       <strong>
-        {typeof value === "number" ? `${(value * 100).toFixed(1)}%` : "-"}
+        {typeof value === "number" && Number.isFinite(value)
+          ? `${(value * 100).toFixed(1)}%`
+          : "—"}
       </strong>
     </div>
   );
@@ -1776,20 +2250,40 @@ function Metric({ label, value }: { label: string; value: number }) {
 function ConfusionMatrix({
   matrix,
   labels,
+  identifiers,
 }: {
   matrix: number[][];
   labels: string[];
+  identifiers: string[];
 }) {
+  const dimension = Math.max(matrix.length, ...matrix.map((row) => row.length));
+  const matrixLabels = Array.from(
+    { length: dimension },
+    (_, index) => labels[index] ?? `类别 ${index + 1}`,
+  );
   return (
     <div
-      className="matrix"
+      className={`matrix ${matrix[0]?.length <= 4 ? "matrix-fit" : ""}`}
       style={{ ["--cols" as string]: matrix[0]?.length ?? 1 }}
+      role="table"
+      aria-label="混淆矩阵，行是真实类别，列是预测类别"
     >
+      <div className="matrix-row matrix-header" role="row">
+        <span className="matrix-cell label" role="columnheader">真实 / 预测</span>
+        {matrix[0]?.map((_, index) => (
+          <span className="matrix-cell axis" role="columnheader" title={identifiers[index] ? `${matrixLabels[index]} · ${identifiers[index]}` : matrixLabels[index]} key={index}>{matrixLabels[index]}</span>
+        ))}
+      </div>
       {matrix.map((row, i) => (
-        <div className="matrix-row" key={i}>
-          <span className="matrix-cell label">{labels[i] ?? i}</span>
+        <div className="matrix-row" role="row" key={i}>
+          <span className="matrix-cell label" role="rowheader" title={identifiers[i] ? `${matrixLabels[i]} · ${identifiers[i]}` : matrixLabels[i]}>{matrixLabels[i]}</span>
           {row.map((value, j) => (
-            <span className={`matrix-cell ${value ? "hot" : ""}`} key={j}>
+            <span
+              className={`matrix-cell ${value ? "hot" : ""}`}
+              role="cell"
+              aria-label={`${matrixLabels[i]}，预测为 ${matrixLabels[j]}：${value}`}
+              key={j}
+            >
               {value}
             </span>
           ))}
