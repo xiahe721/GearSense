@@ -3,6 +3,7 @@ import csv
 import itertools
 import json
 import math
+import shutil
 import tempfile
 import uuid
 import zipfile
@@ -15,12 +16,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.auth.dependencies import current_user, require_roles
 from app.config import settings
-from app.db.models import DatasetVersion, User
+from app.db.models import DatasetVersion, Job, User
 from app.db.session import get_db
 from app.datasets.adapters import SUPPORTED_SUFFIXES, build_normalized_dataset, inspect_source_file, probe_path, probe_zip
 from app.ml.features import CLASS_CN
 from app.ml.training import CHANNELS, FEATURE_MODES, MODEL_DEFS, dataset_root, legacy_dataset, split_rows
-from app.schemas.api import DatasetImportRequest, DatasetUploadCompleteRequest
+from app.schemas.api import DatasetImportRequest, DatasetUploadCompleteRequest, RenameItemRequest
 from app.storage.filesystem import manifest, resolve_import_path
 from app.storage.object_store import enabled as object_storage_enabled, presigned_put, download as download_object
 
@@ -118,6 +119,60 @@ def detail(version_id: str, user: User = Depends(current_user), db: Session = De
     manifest_data["overview"] = overview
     result["manifest"] = manifest_data
     return result
+
+
+def _dataset_upload_directory(item: DatasetVersion) -> Path | None:
+    if item.source_type != "browser_upload":
+        return None
+    uploads_root = (settings.data_root / "uploads").resolve()
+    source_path = Path(unquote(urlparse(item.source_uri).path)).resolve()
+    try:
+        relative = source_path.relative_to(uploads_root)
+    except ValueError:
+        return None
+    if not relative.parts:
+        return None
+    return uploads_root / relative.parts[0]
+
+
+@router.patch("/{version_id}")
+def rename_dataset(
+    version_id: str,
+    payload: RenameItemRequest,
+    user: User = Depends(require_roles("admin", "researcher")),
+    db: Session = Depends(get_db),
+):
+    item = db.get(DatasetVersion, version_id)
+    if not item or (item.owner_id != user.id and user.role != "admin"):
+        raise HTTPException(404, "数据集版本不存在")
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(422, "名称不能为空")
+    item.name = name
+    item.manifest = {**(item.manifest or {}), "name": name}
+    db.commit()
+    db.refresh(item)
+    return view(item)
+
+
+@router.delete("/{version_id}")
+def delete_dataset(
+    version_id: str,
+    user: User = Depends(require_roles("admin", "researcher")),
+    db: Session = Depends(get_db),
+):
+    item = db.get(DatasetVersion, version_id)
+    if not item or (item.owner_id != user.id and user.role != "admin"):
+        raise HTTPException(404, "数据集版本不存在")
+    active_jobs = db.scalars(select(Job).where(Job.status.in_(("queued", "running")))).all()
+    if any((job.config or {}).get("dataset_version_id") == version_id for job in active_jobs):
+        raise HTTPException(409, "数据集正在用于运行中的训练任务，暂时无法删除")
+    upload_directory = _dataset_upload_directory(item)
+    db.delete(item)
+    db.commit()
+    if upload_directory and upload_directory.exists():
+        shutil.rmtree(upload_directory)
+    return {"id": version_id, "status": "deleted"}
 
 
 @router.get("/{version_id}/source-files")

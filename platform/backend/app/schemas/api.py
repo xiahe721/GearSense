@@ -18,6 +18,8 @@ class DatasetUploadCompleteRequest(BaseModel):
     version: str
     name: str
     mapping: dict[str, Any] | None = None
+class RenameItemRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
 class WorkflowRequest(BaseModel): name: str = "未命名工作流"; config: dict[str, Any] = Field(default_factory=dict)
 class JobRequest(BaseModel):
     name: str = "未命名训练"

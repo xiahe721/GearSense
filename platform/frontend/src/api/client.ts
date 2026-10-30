@@ -27,6 +27,7 @@ export type Job = {
   result: Record<string, any> | null;
   error: string | null;
   cancel_requested: boolean;
+  owner_id?: string;
   created_at: string;
   updated_at: string;
 };
@@ -39,6 +40,7 @@ export type Model = {
   metadata: Record<string, any>;
   is_active: boolean;
   created_at: string;
+  owner_id?: string;
 };
 const API = import.meta.env.VITE_API_URL ?? "";
 export const uploadMetadataSchema = z.object({

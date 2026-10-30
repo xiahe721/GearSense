@@ -302,6 +302,18 @@ mdui-dropdown mdui-menu {
   border-radius: var(--mdui-shape-corner-small);
   background: rgb(var(--mdui-color-surface-container-lowest));
 }
+.row.selectable {
+  cursor: pointer;
+}
+.row.selectable:focus-visible {
+  outline: 2px solid rgb(var(--mdui-color-primary));
+  outline-offset: 2px;
+}
+.row.selectable > div:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .row b,
 .row small {
   display: block;
@@ -328,6 +340,7 @@ mdui-dropdown mdui-menu {
   display: flex;
   align-items: center;
   gap: var(--gs-space-2);
+  flex-shrink: 0;
 }
 .selectable {
   width: 100%;
@@ -375,6 +388,65 @@ mdui-button[classname~="selectable"]:hover::part(button),
 mdui-button[classname~="selectable"][classname~="selected"]::part(button) {
   border-color: rgb(var(--mdui-color-primary));
   background-color: rgb(var(--mdui-color-secondary-container));
+}
+.record-actions,
+.record-actions mdui-dropdown {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+mdui-button[classname~="record-more"] {
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  margin: 0;
+}
+mdui-button[classname~="record-more"]::part(button) {
+  display: grid;
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+}
+.record-dialog-content {
+  display: grid;
+  gap: var(--gs-space-3);
+  min-width: min(360px, calc(100vw - 64px));
+  padding: var(--gs-space-2) 0;
+}
+.record-dialog-content p {
+  margin: 0;
+  color: rgb(var(--mdui-color-on-surface-variant));
+  line-height: 1.5;
+}
+.record-delete-alert {
+  display: grid;
+  gap: var(--gs-space-1);
+  padding: var(--gs-space-3);
+  border-radius: var(--mdui-shape-corner-small);
+  background: rgb(var(--mdui-color-error-container));
+  color: rgb(var(--mdui-color-on-error-container));
+  line-height: 1.45;
+}
+.record-dialog-error {
+  color: rgb(var(--mdui-color-error));
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+.record-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--gs-space-2);
+}
+mdui-button[classname~="record-delete-confirm"]::part(button) {
+  background-color: rgb(var(--mdui-color-error));
+  color: rgb(var(--mdui-color-on-error));
+}
+mdui-button[classname~="confirm-disabled"]::part(button) {
+  background-color: rgb(var(--mdui-color-error-container));
+  color: rgb(var(--mdui-color-on-error-container));
+  cursor: not-allowed;
 }
 .status {
   display: inline-flex;
@@ -1523,6 +1595,21 @@ mdui-button-icon[classname~="mobile-drawer-close"] {
   }
   .wizard-actions {
     flex-direction: column-reverse;
+  }
+  .row {
+    align-items: flex-start;
+    gap: var(--gs-space-2);
+  }
+  .row-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .row.selectable > .row-actions {
+    max-width: 58%;
+  }
+  .record-dialog-content {
+    min-width: 0;
+    width: min(360px, calc(100vw - 64px));
   }
   .segmented {
     display: grid;

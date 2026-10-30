@@ -1,12 +1,14 @@
 import uuid
+from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.auth.dependencies import current_user, require_roles
-from app.db.models import Job, RegisteredModel, User
+from app.config import settings
+from app.db.models import Job, Prediction, RegisteredModel, User
 from app.db.session import get_db
-from app.schemas.api import ModelRegisterRequest
+from app.schemas.api import ModelRegisterRequest, RenameItemRequest
 router = APIRouter(prefix="/models", tags=["models"])
 def view(item): return {"id": item.id, "name": item.name, "version": item.version, "job_id": item.job_id, "artifact_uri": item.artifact_uri, "metadata": item.metadata_json, "is_active": item.is_active, "owner_id": item.owner_id, "created_at": item.created_at}
 @router.get("")
@@ -36,13 +38,26 @@ def unregister(model_id: str, user: User = Depends(require_roles("admin", "resea
     item = db.get(RegisteredModel, model_id)
     if not item or (item.owner_id != user.id and user.role != "admin"):
         raise HTTPException(404, "模型不存在")
+    cache_root = (settings.data_root / "cache" / "models").resolve()
+    cached_artifact = (cache_root / f"{item.id}-{Path(item.artifact_uri).name}").resolve()
+    db.query(Prediction).filter(Prediction.model_id == item.id).delete(synchronize_session=False)
     db.delete(item)
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(409, "模型已有预测记录，无法注销")
+    db.commit()
+    if cached_artifact.parent == cache_root and cached_artifact.exists():
+        cached_artifact.unlink()
     return {"id": model_id, "status": "unregistered"}
+
+@router.patch("/{model_id}")
+def rename_model(model_id: str, payload: RenameItemRequest, user: User = Depends(require_roles("admin", "researcher")), db: Session = Depends(get_db)):
+    item = db.get(RegisteredModel, model_id)
+    if not item or (item.owner_id != user.id and user.role != "admin"):
+        raise HTTPException(404, "模型不存在")
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(422, "名称不能为空")
+    item.name = name
+    db.commit(); db.refresh(item)
+    return view(item)
 @router.post("/{model_id}/activate")
 def activate(model_id: str, user: User = Depends(require_roles("admin", "researcher")), db: Session = Depends(get_db)):
     item = db.get(RegisteredModel, model_id)

@@ -2,7 +2,7 @@ import { createElement, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
-import { BarChart3, ChevronLeft, ChevronRight, Database, Settings2, X } from "lucide-react";
+import { BarChart3, ChevronLeft, ChevronRight, Database, MoreVertical, Settings2, X } from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -57,7 +57,7 @@ const nav: Array<[Page, string, string]> = [
   ["dataset-import", "导入数据集", "upload"],
   ["workflow", "训练工作流", "auto_awesome"],
   ["jobs", "任务与评估", "monitor-heart"],
-  ["models", "模型注册表", "model_training"],
+  ["models", "模型列表", "model_training"],
   ["predict", "在线预测", "play_arrow"],
   ["profile", "账户", "account_circle"],
   ["admin", "管理", "admin_panel_settings"],
@@ -150,6 +150,117 @@ function Notice({
     </mdui-card>
   );
 }
+
+function RecordActions({
+  name,
+  deleteNotice,
+  onRename,
+  onDelete,
+}: {
+  name: string;
+  deleteNotice: string;
+  onRename: (name: string) => Promise<void>;
+  onDelete: () => Promise<void>;
+}) {
+  const [mode, setMode] = useState<"rename" | "delete" | null>(null);
+  const [value, setValue] = useState("");
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  const matchesName = mode === "delete" && value === name;
+  const canRename = mode === "rename" && value.trim().length > 0 && value.trim() !== name;
+  const confirmDisabled = pending || (mode === "delete" ? !matchesName : !canRename);
+
+  function open(nextMode: "rename" | "delete") {
+    setValue(nextMode === "rename" ? name : "");
+    setError("");
+    setMode(nextMode);
+  }
+
+  async function confirm() {
+    if (pending || (mode === "delete" && !matchesName) || (mode === "rename" && !canRename)) return;
+    setPending(true);
+    setError("");
+    try {
+      if (mode === "rename") await onRename(value.trim());
+      else await onDelete();
+      setMode(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "操作失败");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="record-actions" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+      <mdui-dropdown trigger="click" placement="bottom-end">
+        <mdui-button
+          slot="trigger"
+          variant="text"
+          className="record-more compact"
+          title="更多操作"
+          aria-label={`更多操作：${name}`}
+        >
+          <span slot="icon">
+            {createElement(MoreVertical, { size: 19, "aria-hidden": true })}
+          </span>
+        </mdui-button>
+        <mdui-menu>
+          <mdui-menu-item onClick={() => open("rename")}>重命名</mdui-menu-item>
+          <mdui-menu-item onClick={() => open("delete")}>删除</mdui-menu-item>
+        </mdui-menu>
+      </mdui-dropdown>
+      <mdui-dialog
+        open={mode !== null}
+        headline={mode === "delete" ? `删除${name}` : `重命名${name}`}
+        close-on-esc={false}
+        close-on-overlay-click={false}
+        className={mode === "delete" ? "record-dialog record-delete-dialog" : "record-dialog"}
+      >
+        <div className="record-dialog-content">
+          {mode === "delete" ? (
+            <>
+              <div className="record-delete-alert" role="alert">
+                <strong>此操作无法撤销。</strong>
+                <span>{deleteNotice}</span>
+              </div>
+              <p>输入项目名称以确认删除：</p>
+              <mdui-text-field
+                label="项目名称"
+                variant="outlined"
+                value={value}
+                onInput={(event) => setValue((event.target as HTMLInputElement).value)}
+                autocomplete="off"
+              />
+            </>
+          ) : (
+            <mdui-text-field
+              label="名称"
+              variant="outlined"
+              value={value}
+              maxlength={255}
+              onInput={(event) => setValue((event.target as HTMLInputElement).value)}
+              autocomplete="off"
+            />
+          )}
+          {error && <div className="record-dialog-error" role="alert">{error}</div>}
+        </div>
+        <div slot="action" className="record-dialog-actions">
+          <mdui-button variant="text" disabled={pending ? true : undefined} onClick={() => setMode(null)}>取消</mdui-button>
+          <mdui-button
+            variant="filled"
+            className={mode === "delete" ? `record-delete-confirm ${confirmDisabled ? "confirm-disabled" : ""}` : ""}
+            disabled={confirmDisabled ? true : undefined}
+            onClick={confirm}
+          >
+            {pending ? "处理中…" : mode === "delete" ? "删除" : "保存"}
+          </mdui-button>
+        </div>
+      </mdui-dialog>
+    </div>
+  );
+}
+
 function Login({ onLogin }: { onLogin: (user: User) => void }) {
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("");
@@ -697,10 +808,40 @@ function Datasets({ user, onImport, onTrain }: { user: User; onImport: () => voi
       <Panel title="已登记版本">
         <div className="list">
           {data.data?.length ? data.data.map((item) => (
-            <mdui-button variant="text" className={`row selectable ${selected === item.id ? "selected" : ""}`} key={item.id} onClick={() => setSelected(item.id)}>
+            <div
+              className={`row selectable ${selected === item.id ? "selected" : ""}`}
+              key={item.id}
+              onClick={() => setSelected(item.id)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  setSelected(item.id);
+                }
+              }}
+              role="button"
+              tabIndex={0}
+              aria-current={selected === item.id ? "true" : undefined}
+            >
               <div className="dataset-version-copy"><b>{item.name}</b><small>{item.dataset_id} · {item.version} · {item.source_type}</small></div>
-              <span className="status completed">{item.status}</span>
-            </mdui-button>
+              <div className="row-actions">
+                <span className="status completed">{item.status}</span>
+                {(user.role === "admin" || item.owner_id === user.id) && user.role !== "viewer" && (
+                  <RecordActions
+                    name={item.name}
+                    deleteNotice={item.source_type === "browser_upload" ? "应用保存的上传文件也会删除；外部挂载目录不会改动。" : "仅删除数据集记录；外部挂载或历史数据文件不会改动。"}
+                    onRename={async (name) => {
+                      await request(`/api/v1/datasets/${item.id}`, { method: "PATCH", body: JSON.stringify({ name }) });
+                      await Promise.all([data.refetch(), detail.refetch()]);
+                    }}
+                    onDelete={async () => {
+                      await request(`/api/v1/datasets/${item.id}`, { method: "DELETE" });
+                      if (selected === item.id) setSelected("");
+                      await data.refetch();
+                    }}
+                  />
+                )}
+              </div>
+            </div>
           )) : <Notice>还没有登记的数据集版本。点击右上角开始导入。</Notice>}
         </div>
       </Panel>
@@ -1998,6 +2139,21 @@ function Jobs({ user }: { user: User }) {
                       重试
                     </mdui-button>
                   )}
+                {user.role !== "viewer" && (user.role === "admin" || job.owner_id === user.id) && (
+                  <RecordActions
+                    name={job.config.name ?? job.id}
+                    deleteNotice="此训练记录和本地训练产物将一并删除。若模型仍已注册，需先删除该模型。"
+                    onRename={async (name) => {
+                      await request(`/api/v1/jobs/${job.id}`, { method: "PATCH", body: JSON.stringify({ name }) });
+                      await Promise.all([data.refetch(), detail.refetch()]);
+                    }}
+                    onDelete={async () => {
+                      await request(`/api/v1/jobs/${job.id}`, { method: "DELETE" });
+                      if (selected === job.id) clearSelection();
+                      await Promise.all([data.refetch(), models.refetch()]);
+                    }}
+                  />
+                )}
               </div>
             </div>
           )) : <div className="job-list-state">还没有训练任务。</div>}
@@ -2310,7 +2466,7 @@ function Models() {
     <section className="page">
       <div className="heading">
         <div>
-          <h2>模型注册表</h2>
+          <h2>模型列表</h2>
         </div>
       </div>
       <Panel title="已注册模型">
@@ -2342,6 +2498,20 @@ function Models() {
                     {createElement("mdui-icon-open-in-new", { slot: "icon" })}
                     训练详情
                   </mdui-button>
+                  {user && (user.role === "admin" || model.owner_id === user.id) && (
+                    <RecordActions
+                      name={model.name}
+                      deleteNotice="该模型的预测记录和本地推理缓存将被删除；关联训练任务和共享模型文件会保留。"
+                      onRename={async (name) => {
+                        await request(`/api/v1/models/${model.id}`, { method: "PATCH", body: JSON.stringify({ name }) });
+                        await data.refetch();
+                      }}
+                      onDelete={async () => {
+                        await request(`/api/v1/models/${model.id}`, { method: "DELETE" });
+                        await data.refetch();
+                      }}
+                    />
+                  )}
                 </div>
               )}
               {user?.role === "viewer" && (

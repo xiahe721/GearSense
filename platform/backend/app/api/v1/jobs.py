@@ -1,13 +1,15 @@
 import uuid
 from datetime import datetime, timedelta, timezone
+import shutil
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.auth.dependencies import current_user, require_roles
-from app.db.models import DatasetVersion, Job, User, Workflow
+from app.config import settings
+from app.db.models import DatasetVersion, Job, RegisteredModel, User, Workflow
 from app.db.session import get_db
 from app.jobs.queue import enqueue, event
-from app.schemas.api import JobRequest
+from app.schemas.api import JobRequest, RenameItemRequest
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 run_router = APIRouter(prefix="/runs", tags=["runs"])
@@ -56,6 +58,37 @@ def get_job(job_id: str, user: User = Depends(current_user), db: Session = Depen
     job = db.get(Job, job_id)
     if not job or (job.owner_id != user.id and user.role != "admin"): raise HTTPException(404, "任务不存在")
     return view(job)
+
+@router.patch("/{job_id}")
+def rename_job(job_id: str, payload: RenameItemRequest, user: User = Depends(require_roles("admin", "researcher")), db: Session = Depends(get_db)):
+    job = db.get(Job, job_id)
+    if not job or (job.owner_id != user.id and user.role != "admin"):
+        raise HTTPException(404, "任务不存在")
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(422, "名称不能为空")
+    job.config = {**(job.config or {}), "name": name}
+    db.commit(); db.refresh(job)
+    return view(job)
+
+@router.delete("/{job_id}")
+def delete_job(job_id: str, user: User = Depends(require_roles("admin", "researcher")), db: Session = Depends(get_db)):
+    job = db.get(Job, job_id)
+    if not job or (job.owner_id != user.id and user.role != "admin"):
+        raise HTTPException(404, "任务不存在")
+    if job.status in {"queued", "running"}:
+        raise HTTPException(409, "训练任务仍在运行，无法删除")
+    if db.scalar(select(RegisteredModel.id).where(RegisteredModel.job_id == job_id)):
+        raise HTTPException(409, "请先删除该训练任务注册的模型")
+    artifact_root = (settings.data_root / "artifacts" / "runs").resolve()
+    artifact_directory = (artifact_root / job.id).resolve()
+    if artifact_directory.parent != artifact_root:
+        raise HTTPException(400, "任务文件路径无效")
+    db.delete(job)
+    db.commit()
+    if artifact_directory.exists():
+        shutil.rmtree(artifact_directory)
+    return {"id": job_id, "status": "deleted"}
 
 @router.post("/{job_id}/cancel")
 def cancel_job(job_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
