@@ -29,7 +29,7 @@ SQLAlchemy models in `app/db/models.py` represent users, immutable dataset versi
 
 `A6_DATA_ROOT` is the shared filesystem store for datasets, upload sessions, caches, logs, and training artifacts. `app/storage/filesystem.py` builds dataset manifests and validates mounted import locations against `A6_ALLOWED_IMPORT_ROOTS`. `app/storage/object_store.py` implements the optional S3-compatible adapter used for presigned uploads and model artifacts. Keep storage URIs explicit so filesystem and object-store records can be resolved correctly.
 
-`app/datasets/adapters.py` probes and reads mapped CSV, TXT, Parquet, MATLAB, and NumPy inputs and prepares normalized datasets. The dataset source-file API separately previews JSON text. Keep previews bounded and validate paths and archive members before reading user-provided content.
+`app/datasets/adapters.py` probes and reads mapped CSV, TXT, Parquet, MATLAB, and NumPy inputs and prepares normalized datasets. Mapped imports require a positive sample rate, reject selected channel columns that do not exist, and reject files whose selected channel count differs from the first file. The generated `segments.csv` writes the union of all `meta_*` columns with empty cells where a file does not define one. The dataset source-file API separately previews JSON text. Keep previews bounded and validate paths and archive members before reading user-provided content.
 
 ## Training Jobs
 
@@ -38,6 +38,14 @@ The workflow and job APIs persist the configuration and job record before dispat
 The API and worker must use the same database, Redis queue, data root, and object-storage settings. Production must run at least one worker; scaling API containers does not execute queued work by itself.
 
 ML code is shared under `app/ml/`, including feature extraction, preprocessing, split logic, classical model training, and CNN/wavelet paths. When changing an evaluation or feature contract, preserve the configuration and result metadata needed to reproduce and interpret a run.
+
+### Dataset spec and feature registry
+
+`app/ml/dataset_spec.py` describes one dataset version as a `DatasetSpec`: sampling rate, window, analysis bandwidth, and channels with explicit roles (`vibration`, `speed`, `torque`, `current`, `temperature`, `signal`). A6 remains an explicit preset (`A6_SPEC`); other datasets are described by their own manifest, so a new dataset does not inherit A6 channel indices, bands, or sample rate. Frequency and envelope features are computed for every channel except process quantities (`speed`, `torque`, `current`, `temperature`).
+
+`app/ml/feature_registry.py` resolves a feature request against that spec. `POST /jobs` applies the same resolution before queueing and returns `422` for an unsupported mode, group, or channel instead of silently falling back. Registered modes are `compact` (the A6 experiment set, 17 dimensions, A6 layout only) and `rich` (13 time, 9 frequency, and 5 envelope features per analysed channel). `GET /api/v1/datasets/{version_id}/feature-options` returns the modes, their actual dimensions, and channel roles for one dataset.
+
+The worker stores the resolved `feature_spec` (family, groups, channels, sample rate, band limit, channel details, feature count, and the full feature-name list) plus the preprocessing choice in both the job result and the model artifact. Prediction rebuilds features from the artifact's spec only and reports the mode that actually ran. Artifacts written before `feature_spec` existed are rejected with a clear error and must be retrained.
 
 ## Configuration
 

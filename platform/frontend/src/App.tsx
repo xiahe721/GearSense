@@ -19,6 +19,8 @@ import {
   completeUpload,
   createUpload,
   Dataset,
+  datasetFeatureOptions,
+  FeatureOption,
   DatasetSegment,
   DatasetSegments,
   DatasetProbe,
@@ -100,6 +102,16 @@ function jobStageLabel(job: Pick<Job, "status" | "stage">) {
   return stage && stage !== job.status && stage !== jobStatusLabel(job.status)
     ? stage
     : "";
+}
+
+const featureFamilyLabels: Record<string, string> = {
+  compact: "A6 实验选择特征",
+  rich: "完整手工特征",
+  wavelet: "小波 CWT",
+};
+
+function featureFamilyLabel(id?: string) {
+  return id ? featureFamilyLabels[id] ?? id : "—";
 }
 
 function jobStatusDescription(job: Pick<Job, "status" | "progress">) {
@@ -963,6 +975,7 @@ function DatasetImportWizard({ user, onBack, onComplete, onDirtyChange }: { user
             version,
             path,
             checksum: true,
+            sample_rate_hz: Number(mapping.sample_rate_hz) || undefined,
           }),
         });
       } else {
@@ -1124,7 +1137,21 @@ function DatasetImportWizard({ user, onBack, onComplete, onDirtyChange }: { user
                   <mdui-button type="button" variant="tonal" onClick={() => void (async () => { try { await makePreview(); } catch (err) { setMessage(err instanceof Error ? err.message : "预览失败"); } })()}>{createElement("mdui-icon-play-arrow", { slot: "icon" })}生成处理预览</mdui-button>
                 </div>
               )}
-              {step === 2 && mode === "mounted" && <mdui-button type="button" variant="tonal" onClick={() => void (async () => { try { await makePreview(); } catch (err) { setMessage(err instanceof Error ? err.message : "预览失败"); } })()}>下一步：确认登记</mdui-button>}
+              {step === 2 && mode === "mounted" && (
+                <>
+                  <mdui-text-field
+                    label="采样率 Hz"
+                    type="number"
+                    variant="outlined"
+                    value={String(mapping.sample_rate_hz)}
+                    onInput={(event) => updateMapping("sample_rate_hz", Number((event.target as HTMLInputElement).value))}
+                  />
+                  <Notice>
+                    服务器目录登记不转换文件。目录中的 segments.csv 若已声明采样率，以文件中的值为准；否则使用这里填写的采样率。
+                  </Notice>
+                  <mdui-button type="button" variant="tonal" onClick={() => void (async () => { try { await makePreview(); } catch (err) { setMessage(err instanceof Error ? err.message : "预览失败"); } })()}>下一步：确认登记</mdui-button>
+                </>
+              )}
               {processedPreview && <div className="processed-preview">
                 <div className="mapper-toolbar"><b>处理结果确认</b><small>以下内容来自临时规范化结果，确认后才会正式登记。</small></div>
                 <>
@@ -1451,6 +1478,7 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
   const [featureMode, setFeatureMode] = useState("compact");
   const [groups, setGroups] = useState(["channel_std", "impulse", "spectrum"]);
   const [channels, setChannels] = useState<number[]>([]);
+  const [featureOptionsDataset, setFeatureOptionsDataset] = useState("");
   const [model, setModel] = useState("random_forest");
   const [name, setName] = useState("GearSense 训练");
   const [preprocessing, setPreprocessing] = useState("dataset_default");
@@ -1460,6 +1488,19 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
   const [batchSize, setBatchSize] = useState(64);
   const [message, setMessage] = useState("");
   const selectedDataset = datasets.data?.find((item) => item.id === dataset);
+  const featureOptions = useQuery({
+    queryKey: ["dataset-feature-options", dataset],
+    queryFn: () => datasetFeatureOptions(dataset),
+    enabled: Boolean(dataset),
+  });
+  const featureOptionsData = featureOptions.data;
+  const activeFeatureOption = featureOptionsData?.options.find(
+    (option) => option.id === featureMode,
+  );
+  const featureModeOptions: FeatureOption[] = featureOptionsData?.options ?? [
+    { id: "compact", label: "A6 实验选择特征", groups: [], dimension: null, available: true, reason: null },
+    { id: "rich", label: "完整手工特征", groups: [], dimension: null, available: true, reason: null },
+  ];
   const selectedOverview =
     selectedDataset?.manifest.overview ?? selectedDataset?.manifest;
   const dataSelectionParts = [
@@ -1483,8 +1524,22 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
       : channel.name ?? channel.channel ?? channel.source_column ?? `通道 ${index + 1}`,
     role: typeof channel === "string" ? "signal" : channel.role ?? "signal",
   }));
+  const specChannels = featureOptionsData?.channels ?? [];
+  const channelChoices = specChannels.length
+    ? specChannels.map((channel) => ({ index: channel.index, label: channel.name, role: channel.role }))
+    : availableChannels;
   useEffect(() => {
-    if (!selectedDataset) return;
+    if (!featureOptionsData || featureOptionsDataset === dataset) return;
+    const usable = featureOptionsData.options.filter((option) => option.available);
+    if (!usable.length) return;
+    const next = usable.find((option) => option.id === featureMode) ?? usable[0];
+    setFeatureMode(next.id);
+    setGroups(next.groups.map((group) => group.id));
+    setChannels(featureOptionsData.channels.map((channel) => channel.index));
+    setFeatureOptionsDataset(dataset);
+  }, [featureOptionsData, dataset, featureOptionsDataset]);
+  useEffect(() => {
+    if (!selectedDataset || featureOptionsData) return;
     const indices = availableChannels.map((channel: { index: number; label: string; role: string }) => channel.index);
     setChannels(indices.length ? indices : [0, 1, 2, 3, 4, 5, 6, 7]);
   }, [selectedDataset?.id]);
@@ -1609,7 +1664,7 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
                     {selectedOverview?.classes?.length ?? 0} 类
                   </span>
                   <span>
-                    采样率 {selectedOverview?.sampling_rate_hz ?? selectedOverview?.sampling_rate ?? 5120} Hz · 窗口{" "}
+                    采样率 {selectedOverview?.sample_rate_hz ?? selectedOverview?.sampling_rate ?? "—"} Hz · 窗口{" "}
                     {selectedOverview?.window ?? "—"}
                   </span>
                   {dataSelectionParts.length > 0 && <span>数据组合：{dataSelectionSummary}</span>}
@@ -1660,51 +1715,75 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
                 value={featureMode}
                 onChange={(e) => {
                   const value = (e.target as HTMLInputElement).value;
+                  const option = featureOptionsData?.options.find(
+                    (item) => item.id === value,
+                  );
                   setFeatureMode(value);
                   setGroups(
-                    value === "compact"
-                      ? ["channel_std", "impulse", "spectrum"]
-                      : ["time", "frequency", "envelope"],
+                    option?.groups.map((group) => group.id) ??
+                      (value === "compact"
+                        ? ["channel_std", "impulse", "spectrum"]
+                        : ["time", "frequency", "envelope"]),
                   );
                 }}
               >
-                <mdui-menu-item value="compact">
-                  实验选择特征（17 维）
-                </mdui-menu-item>
-                <mdui-menu-item value="rich">
-                  完整手工特征（202 维）
-                </mdui-menu-item>
+                {featureModeOptions.map((option) => (
+                  <mdui-menu-item
+                    key={option.id}
+                    value={option.id}
+                    disabled={!option.available}
+                  >
+                    {option.label}
+                    {option.dimension ? `（${option.dimension} 维）` : ""}
+                    {option.available ? "" : " · 当前数据集不可用"}
+                  </mdui-menu-item>
+                ))}
               </mdui-select>
+              {activeFeatureOption && !activeFeatureOption.available && (
+                <Notice tone="error">
+                  {activeFeatureOption.reason ?? "当前数据集不支持该特征路线"}
+                </Notice>
+              )}
+              {featureOptionsData && (
+                <div className="dataset-summary">
+                  <span>
+                    特征维度 {activeFeatureOption?.dimension ?? "—"} · 采样率{" "}
+                    {featureOptionsData.sample_rate_hz} Hz · 分析带宽{" "}
+                    {featureOptionsData.band_limit_hz} Hz
+                  </span>
+                </div>
+              )}
               <fieldset>
                 <legend>特征组</legend>
                 <div className="check-grid">
-                  {(featureMode === "compact"
-                    ? [
-                        ["channel_std", "通道标准差"],
-                        ["impulse", "冲击统计量"],
-                        ["spectrum", "频带能量"],
-                      ]
-                    : [
-                        ["time", "时域"],
-                        ["frequency", "频域"],
-                        ["envelope", "包络域"],
-                      ]
-                  ).map(([id, label]) => (
+                  {(activeFeatureOption?.groups ??
+                    (featureMode === "compact"
+                      ? [
+                          { id: "channel_std", label: "通道标准差" },
+                          { id: "impulse", label: "冲击指标" },
+                          { id: "spectrum", label: "频谱指标" },
+                        ]
+                      : [
+                          { id: "time", label: "时域" },
+                          { id: "frequency", label: "频域" },
+                          { id: "envelope", label: "包络域" },
+                        ])
+                  ).map((group) => (
                     <mdui-checkbox
                       className="check-item"
-                      key={id}
-                      checked={groups.includes(id)}
-                      onChange={() => toggle(groups, id, setGroups)}
+                      key={group.id}
+                      checked={groups.includes(group.id)}
+                      onChange={() => toggle(groups, group.id, setGroups)}
                     >
-                      {label}
+                      {group.label}
                     </mdui-checkbox>
                   ))}
                 </div>
               </fieldset>
               <fieldset>
                 <legend>通道</legend>
-                {selectedDataset && availableChannels.length ? <div className="check-grid channels">
-                  {availableChannels.map(({ label, index, role }: { index: number; label: string; role: string }) => (
+                {selectedDataset && channelChoices.length ? <div className="check-grid channels">
+                  {channelChoices.map(({ label, index, role }: { index: number; label: string; role: string }) => (
                     <mdui-checkbox
                       className="check-item"
                       key={`${index}-${label}`}
@@ -1794,7 +1873,11 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
                 </span>
                 <span>模型：{model}</span>
                 <span>
-                  特征：{featureMode} · {groups.join("、")}
+                  特征：{activeFeatureOption?.label ?? featureMode} ·{" "}
+                  {groups.join("、")}
+                  {activeFeatureOption?.dimension
+                    ? ` · ${activeFeatureOption.dimension} 维`
+                    : ""}
                 </span>
                 <span>
                   通道：{channels.length} 个 · Epochs：{epochs} · 样本：
@@ -2254,10 +2337,33 @@ function Jobs({ user }: { user: User }) {
                 <div>
                   <b>特征</b>
                   <span>
-                    {result.feature_mode ?? "—"} · {result.feature_count ?? "—"}{" "}
+                    {featureFamilyLabel(
+                      result.feature_spec?.family ?? result.feature_mode,
+                    )}{" "}
+                    ·{" "}
+                    {result.feature_spec?.feature_count ?? result.feature_count ?? "—"}{" "}
                     维
                   </span>
                 </div>
+                {result.feature_spec && (
+                  <>
+                    <div>
+                      <b>采样率 / 通道</b>
+                      <span>
+                        {result.feature_spec.sample_rate_hz ?? "—"} Hz ·{" "}
+                        {result.feature_spec.channel_count ?? "—"} 通道
+                      </span>
+                    </div>
+                    <div>
+                      <b>通道角色</b>
+                      <span>
+                        {(result.feature_spec.channel_details ?? [])
+                          .map((channel: any) => `${channel.name} (${channel.role})`)
+                          .join("、") || "—"}
+                      </span>
+                    </div>
+                  </>
+                )}
                 <div>
                   <b>训练 / 测试</b>
                   <span>
@@ -2541,6 +2647,8 @@ function Predict() {
   const [model, setModel] = useState("");
   const [input, setInput] = useState("");
   const [result, setResult] = useState("");
+  const selectedModel = models.data?.find((item) => item.id === model);
+  const featureSpec = selectedModel?.metadata?.feature_spec;
   async function submit(e: FormEvent) {
     e.preventDefault();
     try {
@@ -2585,6 +2693,23 @@ function Predict() {
                 </mdui-menu-item>
               ))}
             </mdui-select>
+            {featureSpec && (
+              <div className="dataset-summary">
+                <span>
+                  特征路线 {featureFamilyLabel(featureSpec.family)} ·{" "}
+                  {featureSpec.feature_count} 维
+                </span>
+                <span>
+                  采样率 {featureSpec.sample_rate_hz} Hz · 要求{" "}
+                  {featureSpec.channel_count} 个通道
+                </span>
+                <span>
+                  预处理{" "}
+                  {selectedModel?.metadata?.config?.preprocessing ??
+                    "dataset_default"}
+                </span>
+              </div>
+            )}
             <mdui-text-field
               label="信号矩阵 JSON"
               variant="outlined"

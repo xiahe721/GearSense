@@ -1,12 +1,13 @@
 from __future__ import annotations
 import csv
-import hashlib, json, mimetypes
+import hashlib, mimetypes
 from pathlib import Path
 from fastapi import HTTPException
+import numpy as np
 from app.config import settings
+from app.ml.dataset_spec import A6_CHANNELS
 
 SUPPORTED = {".csv", ".npy", ".npz", ".json", ".txt", ".parquet"}
-CHANNELS = ["Ch1 电机振动", "Ch2 行星齿轮箱 x", "Ch3 行星齿轮箱 y", "Ch4 行星齿轮箱 z", "Ch5 电机扭矩", "Ch6 减速器 x", "Ch7 减速器 y", "Ch8 减速器 z"]
 
 def resolve_import_path(raw: str) -> Path:
     candidate = Path(raw).expanduser().resolve()
@@ -21,7 +22,7 @@ def checksum(path: Path) -> str:
         while chunk := handle.read(1024 * 1024): digest.update(chunk)
     return digest.hexdigest()
 
-def scan(path: Path, include_checksum: bool = False) -> dict:
+def scan(path: Path, include_checksum: bool = False, default_sample_rate_hz: float | None = None) -> dict:
     if not path.is_dir(): raise HTTPException(400, "数据集目录不存在")
     files = []
     for item in sorted(p for p in path.rglob("*") if p.is_file() and p.name != "session.json" and p.suffix.lower() in SUPPORTED):
@@ -32,14 +33,51 @@ def scan(path: Path, include_checksum: bool = False) -> dict:
     result = {"root": str(path), "file_count": len(files), "size_bytes": sum(x["size_bytes"] for x in files), "files": files, "validation": {"status": "scanned" if not errors else "invalid", "errors": errors}}
     segments = path / "segments.csv"
     if segments.exists():
-        result["overview"] = _segment_overview(path, segments)
+        result["overview"] = _segment_overview(path, segments, default_sample_rate_hz)
     return result
 
-def _segment_overview(path: Path, segments: Path) -> dict:
+
+def _signal_width(path: Path, filename: str) -> int:
+    """Channel count of a normalized signal file, read from the .npy header."""
+    if not filename:
+        return 0
+    name = filename if str(filename).endswith(".npy") else f"{filename}.npy"
+    for candidate in (path / "signals" / name, path / name):
+        if candidate.is_file():
+            try:
+                shape = np.load(candidate, mmap_mode="r").shape
+            except (OSError, ValueError):
+                return 0
+            return int(shape[1]) if len(shape) > 1 else 1
+    return 0
+
+
+def _has_a6_metadata(path: Path) -> bool:
+    metadata = path / "metadata.csv"
+    if not metadata.is_file():
+        return False
+    with metadata.open(encoding="utf-8", newline="") as handle:
+        header = next(csv.reader(handle), [])
+    return any(name.startswith("raw_mean_Ch") for name in header)
+
+
+def _row_sample_rate(rows: list[dict], default: float | None) -> float | None:
+    """Prefer the rate recorded per window; fall back to the caller's default."""
+    for row in rows:
+        try:
+            value = float(row.get("sample_rate_hz") or 0)
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            return value
+    return default
+
+
+def _segment_overview(path: Path, segments: Path, default_sample_rate_hz: float | None = None) -> dict:
     with segments.open(encoding="utf-8", newline="") as handle:
         rows = list(csv.DictReader(handle))
     if not rows:
-        return {"segment_count": 0, "classes": [], "files": [], "sampling_rate": 5120, "channels": CHANNELS}
+        return {"segment_count": 0, "classes": [], "files": [], "sampling_rate": default_sample_rate_hz, "channels": [], "channel_count": 0}
     labels: dict[str, dict] = {}
     for row in rows:
         key = row.get("cls", "unknown")
@@ -58,17 +96,27 @@ def _segment_overview(path: Path, segments: Path) -> dict:
             split_name = "train" if index < train else "gap" if index < train + gap else "test"
             split[split_name] += 1
             labels[key][split_name] += 1
+    sample_rate = _row_sample_rate(rows, default_sample_rate_hz)
+    a6_metadata = _has_a6_metadata(path)
+    if a6_metadata:
+        channel_details = [channel.to_metadata() for channel in A6_CHANNELS]
+    else:
+        width = _signal_width(path, files[0]) if files else 0
+        channel_details = [
+            {"index": index, "name": f"通道 {index + 1}", "role": "signal", "unit": "", "source_column": "", "label": ""}
+            for index in range(width)
+        ]
     channel_stats = []
     metadata = path / "metadata.csv"
-    if metadata.exists():
+    if a6_metadata:
         with metadata.open(encoding="utf-8", newline="") as handle: metadata_rows = list(csv.DictReader(handle))
-        for index, channel in enumerate(CHANNELS):
+        for index, channel in enumerate(A6_CHANNELS):
             key = f"raw_mean_Ch{index + 1}"
             std_key = f"raw_std_Ch{index + 1}"
             means = [float(row[key]) for row in metadata_rows if row.get(key)]
             stds = [float(row[std_key]) for row in metadata_rows if row.get(std_key)]
-            channel_stats.append({"channel": channel, "mean": sum(means) / len(means) if means else 0.0, "std": sum(stds) / len(stds) if stds else 0.0})
-    return {"segment_count": len(rows), "file_count": len(files), "files": files, "window": window, "duration_s": round(len(rows) * window / 5120.0, 1) if window else 0, "sampling_rate": 5120, "channels": CHANNELS, "channel_stats": channel_stats, "classes": list(labels.values()), "split": split}
+            channel_stats.append({"channel": channel.name, "mean": sum(means) / len(means) if means else 0.0, "std": sum(stds) / len(stds) if stds else 0.0})
+    return {"segment_count": len(rows), "file_count": len(files), "files": files, "window": window, "duration_s": round(len(rows) * window / sample_rate, 1) if window and sample_rate else 0, "sampling_rate": sample_rate, "channels": [channel["name"] for channel in channel_details], "channel_details": channel_details, "channel_count": len(channel_details), "channel_stats": channel_stats, "classes": list(labels.values()), "split": split}
 
-def manifest(path: Path, dataset_id: str, version: str, name: str, include_checksum: bool = False) -> dict:
-    return {"dataset_id": dataset_id, "version": version, "name": name, "format": "directory", "source_uri": path.as_uri(), **scan(path, include_checksum)}
+def manifest(path: Path, dataset_id: str, version: str, name: str, include_checksum: bool = False, default_sample_rate_hz: float | None = None) -> dict:
+    return {"dataset_id": dataset_id, "version": version, "name": name, "format": "directory", "source_uri": path.as_uri(), **scan(path, include_checksum, default_sample_rate_hz)}

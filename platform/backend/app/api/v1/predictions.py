@@ -1,50 +1,132 @@
 from pathlib import Path
 import uuid
+
 import numpy as np
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
+
 from app.auth.dependencies import current_user
 from app.config import settings
 from app.db.models import Prediction, RegisteredModel, User
 from app.db.session import get_db
-from app.ml.features import build_feature_names, seg_features
-from app.ml.features_ext import feature_names, window_features
-from app.ml.training import preprocess_segment, select_features
+from app.ml import wavelet
+from app.ml.dataset_spec import DatasetSpec, DatasetSpecError
+from app.ml.feature_registry import FeatureSelection, selection_from_metadata
+from app.ml.preprocessing import preprocess_segment
 from app.storage.object_store import download_uri
 from app.schemas.api import PredictionRequest
 
 router = APIRouter(prefix="/predictions", tags=["predictions"])
 
+
+def _artifact_path(model: RegisteredModel) -> Path:
+    uri = model.artifact_uri
+    path = Path(uri) if uri.startswith("/") or uri.startswith(".") else settings.data_root / "cache" / "models" / f"{model.id}-{Path(uri).name}"
+    if path.exists():
+        return path
+    try:
+        download_uri(uri, path)
+    except Exception as exc:
+        raise HTTPException(409, f"模型文件不可用: {exc}") from exc
+    return path
+
+
+def _load_artifact(path: Path) -> dict:
+    """Load a trained artifact and refuse models without a feature definition."""
+    if path.suffix.lower() == ".pt":
+        import torch
+
+        payload = torch.load(path, map_location=wavelet.DEVICE, weights_only=False)
+    else:
+        import joblib
+
+        payload = joblib.load(path)
+    if not isinstance(payload, dict) or not isinstance(payload.get("feature_spec"), dict):
+        raise HTTPException(409, "模型文件缺少特征定义（旧版本训练产物），请重新训练并注册模型后再预测")
+    return payload
+
+
+def _input_matrix(payload: PredictionRequest, spec: DatasetSpec) -> np.ndarray:
+    try:
+        values = np.asarray(payload.values, dtype=np.float64)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, "输入必须是数值型通道矩阵") from exc
+    if values.ndim != 2 or values.shape[0] == 0:
+        raise HTTPException(422, "输入必须是 N×C 的通道矩阵")
+    if values.shape[1] != spec.channel_count:
+        raise HTTPException(
+            422, f"输入有 {values.shape[1]} 个通道，模型期望 {spec.channel_count} 个"
+        )
+    if not np.isfinite(values).all():
+        raise HTTPException(422, "输入包含非有限值（NaN 或无穷大）")
+    return values
+
+
+def _predict_ml(payload: dict, values: np.ndarray) -> list[int]:
+    try:
+        selection: FeatureSelection = selection_from_metadata(payload["feature_spec"])
+    except ValueError as exc:
+        raise HTTPException(409, f"模型特征定义不可用：{exc}") from exc
+    features = selection.extract(values).reshape(1, -1)
+    if features.shape[1] != selection.dimension:
+        raise HTTPException(409, "模型特征维度与特征定义不一致，请重新训练模型")
+    return payload["model"].predict(features).tolist()
+
+
+def _predict_cnn(payload: dict, values: np.ndarray) -> list[int]:
+    import torch
+
+    spec = DatasetSpec.from_metadata(payload["feature_spec"])
+    channels = [int(channel) for channel in payload["feature_spec"].get("channels") or []]
+    if not channels or any(channel < 0 or channel >= spec.channel_count for channel in channels):
+        raise HTTPException(409, "模型通道定义无效，请重新训练模型")
+    scales, _ = wavelet.make_scales(spec.sample_rate_hz, spec.band_limit_hz)
+    scalogram = np.stack(
+        [
+            wavelet.scalogram(values[:, channel].astype(np.float64), scales, spec.sample_rate_hz)
+            for channel in channels
+        ],
+        axis=0,
+    )[None, ...]
+    mean = np.asarray(payload.get("mean", 0), dtype=np.float32)
+    std = np.asarray(payload.get("std", 1), dtype=np.float32)
+    scalogram = (scalogram - mean) / np.where(std > 1e-6, std, 1.0)
+    classes = payload.get("classes") or []
+    cnn = wavelet.SmallCNN(len(channels), len(classes)).to(wavelet.DEVICE)
+    cnn.load_state_dict(payload["state_dict"])
+    cnn.eval()
+    with torch.no_grad():
+        return cnn(torch.from_numpy(scalogram.astype(np.float32)).to(wavelet.DEVICE)).argmax(1).cpu().tolist()
+
+
 @router.post("")
 def predict(payload: PredictionRequest, user: User = Depends(current_user), db: Session = Depends(get_db)):
     model = db.get(RegisteredModel, payload.model_id)
-    if not model or (model.owner_id != user.id and user.role != "admin"): raise HTTPException(404, "模型不存在")
-    artifact_uri = model.artifact_uri
-    artifact = Path(artifact_uri) if artifact_uri.startswith("/") or artifact_uri.startswith(".") else settings.data_root / "cache" / "models" / f"{model.id}-{Path(artifact_uri).name}"
-    if not artifact.exists():
-        try:
-            download_uri(artifact_uri, artifact)
-        except Exception as exc:
-            raise HTTPException(409, f"模型文件不可用: {exc}") from exc
-    values = np.asarray(payload.values, dtype=np.float64)
-    if values.ndim != 2 or values.shape[1] != 8: raise HTTPException(422, "输入必须是 N×8 的通道矩阵")
+    if not model or (model.owner_id != user.id and user.role != "admin"):
+        raise HTTPException(404, "模型不存在")
+    artifact = _artifact_path(model)
+    trained = _load_artifact(artifact)
     try:
-        meta = model.metadata_json or {}; config = meta.get("config", {}); mode = meta.get("feature_mode", config.get("feature_mode", "rich")); values = preprocess_segment(values, config.get("preprocessing", "dataset_default"))
-        if mode == "wavelet":
-            import torch
-            from app.ml import wavelet
-            checkpoint = torch.load(artifact, map_location=wavelet.DEVICE)
-            channels = checkpoint.get("channels", meta.get("channels", config.get("channels", [5, 6, 7])))
-            scales, _ = wavelet.make_scales(); scalogram = np.stack([wavelet.scalogram(values[:, channel].astype(np.float64), scales) for channel in channels], axis=0)[None, ...]
-            mean = np.asarray(checkpoint.get("mean", 0), dtype=np.float32); std = np.asarray(checkpoint.get("std", 1), dtype=np.float32); scalogram = (scalogram - mean) / np.where(std > 1e-6, std, 1.0)
-            cnn = wavelet.SmallCNN(len(channels), len(checkpoint.get("classes", []))).to(wavelet.DEVICE); cnn.load_state_dict(checkpoint["state_dict"]); cnn.eval()
-            with torch.no_grad(): prediction = cnn(torch.from_numpy(scalogram.astype(np.float32)).to(wavelet.DEVICE)).argmax(1).cpu().tolist()
-            result = {"prediction": prediction, "class_names": meta.get("classes", []), "model_id": model.id, "input_shape": list(values.shape)}
-        else:
-            import joblib
-            config = meta.get("config", {}); mode = meta.get("feature_mode", config.get("feature_mode", "rich"))
-            if mode == "compact": features, _ = select_features(seg_features(values).reshape(1, -1), build_feature_names(), "compact", meta.get("feature_groups", config.get("feature_groups", ["channel_std", "impulse", "spectrum"])), meta.get("channels", config.get("channels", [])))
-            else: features, _ = select_features(window_features(values).reshape(1, -1), feature_names(), "rich", meta.get("feature_groups", config.get("feature_groups", ["time", "frequency", "envelope"])), meta.get("channels", config.get("channels", [])))
-            result = {"prediction": joblib.load(artifact).predict(features).tolist(), "class_names": meta.get("classes", []), "model_id": model.id, "input_shape": list(values.shape)}
-    except Exception as exc: raise HTTPException(422, f"推理失败: {exc}") from exc
-    audit = Prediction(id=uuid.uuid4().hex, model_id=model.id, result=result, owner_id=user.id); db.add(audit); db.commit(); return {"id": audit.id, **result}
+        spec = DatasetSpec.from_metadata(trained["feature_spec"])
+    except DatasetSpecError as exc:
+        raise HTTPException(409, f"模型特征定义不可用：{exc}") from exc
+    values = _input_matrix(payload, spec)
+    try:
+        processed = preprocess_segment(values, trained.get("preprocessing") or "dataset_default")
+        prediction = _predict_cnn(trained, processed) if "state_dict" in trained else _predict_ml(trained, processed)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(422, f"推理失败: {exc}") from exc
+    result = {
+        "prediction": prediction,
+        "class_names": (model.metadata_json or {}).get("classes") or trained.get("classes") or [],
+        "model_id": model.id,
+        "feature_mode": trained["feature_spec"].get("family"),
+        "feature_count": trained["feature_spec"].get("feature_count"),
+        "input_shape": list(values.shape),
+    }
+    audit = Prediction(id=uuid.uuid4().hex, model_id=model.id, result=result, owner_id=user.id)
+    db.add(audit)
+    db.commit()
+    return {"id": audit.id, **result}

@@ -26,7 +26,7 @@ Read [Frontend Guide](frontend.md) before changing shared layout or styles. In p
 - Keep the frontend TypeScript contract and backend Pydantic contract in sync. Include pagination, units, source identifiers, and failure details where the client needs them.
 - Bound file previews and avoid loading unbounded user datasets into memory. Validate import roots and archive/file members before processing.
 - Store durable dataset, workflow, job, model, and prediction metadata in the database. Put large signal files and model artifacts in configured storage.
-- Keep training results reproducible: retain dataset version, split strategy, filters, feature and preprocessing choices, seed, model parameters, and evaluation results.
+- Keep training results reproducible: retain dataset version, split strategy, filters, feature and preprocessing choices, seed, model parameters, and evaluation results. Feature code is driven by `app/ml/dataset_spec.py` and registered in `app/ml/feature_registry.py`; when adding a feature family or channel role, extend `tests/backend/test_feature_pipeline.py` so feature names and extracted values stay aligned for small, A6, and wide channel layouts.
 - Treat the in-process job executor as a development fallback. Production jobs require Redis/RQ and a worker sharing the API's storage and database configuration.
 
 ## Configuration and Data

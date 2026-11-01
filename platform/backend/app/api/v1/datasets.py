@@ -18,8 +18,15 @@ from app.config import settings
 from app.db.models import DatasetVersion, Job, User
 from app.db.session import get_db
 from app.datasets.adapters import SUPPORTED_SUFFIXES, build_normalized_dataset, inspect_source_file, probe_path, probe_zip
+from app.ml.dataset_spec import (
+    A6_CHANNEL_NAMES,
+    A6_SAMPLE_RATE_HZ,
+    DatasetSpecError,
+    dataset_spec_from_manifest,
+)
+from app.ml.feature_registry import feature_options
 from app.ml.features import CLASS_CN
-from app.ml.training import CHANNELS, FEATURE_MODES, MODEL_DEFS, dataset_root, legacy_dataset, split_rows
+from app.ml.training import FEATURE_MODES, MODEL_DEFS, dataset_root, legacy_dataset, split_rows
 from app.schemas.api import DatasetImportRequest, DatasetUploadCompleteRequest, RenameItemRequest
 from app.storage.filesystem import manifest, resolve_import_path
 from app.storage.object_store import enabled as object_storage_enabled, presigned_put, download as download_object
@@ -62,7 +69,7 @@ def catalog(user: User = Depends(current_user), db: Session = Depends(get_db)):
 
 @router.get("/metadata")
 def metadata(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return {"datasets": [view(x) for x in db.scalars(select(DatasetVersion).order_by(DatasetVersion.created_at.desc())).all()], "channels": CHANNELS, "models": MODEL_DEFS, "feature_modes": FEATURE_MODES}
+    return {"datasets": [view(x) for x in db.scalars(select(DatasetVersion).order_by(DatasetVersion.created_at.desc())).all()], "channels": list(A6_CHANNEL_NAMES), "models": MODEL_DEFS, "feature_modes": FEATURE_MODES}
 
 @router.get("/versions")
 def versions(user: User = Depends(current_user), db: Session = Depends(get_db)): return [view(x) for x in db.scalars(select(DatasetVersion).order_by(DatasetVersion.created_at.desc())).all()]
@@ -107,10 +114,10 @@ def detail(version_id: str, user: User = Depends(current_user), db: Session = De
             "file_count": len({row.get("file") for row in rows}),
             "window": int(rows[0].get("length") or 0) if rows else 0,
             "group_count": len({row.get("group_id") or row.get("file", "") for row in rows}),
-            "sampling_rate": 5120,
-            "sample_rate_hz": 5120,
-            "channels": CHANNELS,
-            "channel_count": len(CHANNELS),
+            "sampling_rate": A6_SAMPLE_RATE_HZ,
+            "sample_rate_hz": A6_SAMPLE_RATE_HZ,
+            "channels": list(A6_CHANNEL_NAMES),
+            "channel_count": len(A6_CHANNEL_NAMES),
             "classes": list(class_counts.values()),
             "split": {key: split_counts.get(key, 0) for key in ("train", "gap", "test")},
         })
@@ -119,6 +126,25 @@ def detail(version_id: str, user: User = Depends(current_user), db: Session = De
     manifest_data["overview"] = overview
     result["manifest"] = manifest_data
     return result
+
+
+@router.get("/{version_id}/feature-options")
+def dataset_feature_options(version_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Feature modes available for this dataset, with their real dimensions."""
+    item = db.get(DatasetVersion, version_id)
+    if not item:
+        raise HTTPException(404, "数据集版本不存在")
+    try:
+        spec = dataset_spec_from_manifest(item.manifest)
+    except DatasetSpecError as exc:
+        raise HTTPException(422, f"数据集元数据不完整：{exc}") from exc
+    return {
+        "options": feature_options(spec),
+        "sample_rate_hz": spec.sample_rate_hz,
+        "band_limit_hz": spec.band_limit_hz,
+        "channel_count": spec.channel_count,
+        "channels": [channel.to_metadata() for channel in spec.channels],
+    }
 
 
 def _dataset_upload_directory(item: DatasetVersion) -> Path | None:
@@ -220,8 +246,12 @@ def source_files(
 def import_directory(payload: DatasetImportRequest, user: User = Depends(require_roles("admin")), db: Session = Depends(get_db)):
     if db.scalar(select(DatasetVersion).where(DatasetVersion.dataset_id == payload.dataset_id, DatasetVersion.version == payload.version)):
         raise HTTPException(409, "数据集版本已存在")
-    path = resolve_import_path(payload.path); data = manifest(path, payload.dataset_id, payload.version, payload.name, payload.checksum)
+    path = resolve_import_path(payload.path)
+    data = manifest(path, payload.dataset_id, payload.version, payload.name, payload.checksum, default_sample_rate_hz=payload.sample_rate_hz)
     if data["validation"]["status"] == "invalid": raise HTTPException(400, "目录中没有可用数据文件")
+    overview = data.get("overview")
+    if overview is not None and not overview.get("sampling_rate"):
+        raise HTTPException(422, "segments.csv 没有声明采样率；请填写采样率，或在 segments.csv 中提供 sample_rate_hz 列")
     item = DatasetVersion(id=uuid.uuid4().hex, dataset_id=payload.dataset_id, version=payload.version, name=payload.name, source_uri=path.as_uri(), source_type="mounted_path", manifest=data, status="validated", owner_id=user.id); db.add(item); db.commit(); db.refresh(item); return view(item)
 
 @router.post("/upload-sessions")
@@ -239,6 +269,39 @@ def _session(upload_id: str) -> tuple[Path, dict]:
     file = directory / "session.json"
     if not file.exists(): raise HTTPException(404, "上传会话不存在")
     return directory, json.loads(file.read_text(encoding="utf-8"))
+
+def _normalized_package(path: Path) -> bool:
+    return path.is_dir() and (path / "segments.csv").is_file() and (path / "signals").is_dir()
+
+
+def _package_root(extract_root: Path) -> Path:
+    """Directory that holds ``segments.csv`` inside an extracted package."""
+    if (extract_root / "segments.csv").is_file():
+        return extract_root
+    candidates = [p for p in extract_root.iterdir() if p.is_dir() and (p / "segments.csv").is_file()]
+    if len(candidates) > 1:
+        raise HTTPException(400, "压缩包包含多个标准数据集目录，无法确定根目录")
+    return candidates[0] if candidates else extract_root
+
+
+def _package_sample_rate(root: Path, mapping: dict) -> float | None:
+    """A normalized package keeps its own rate; the mapping is the fallback."""
+    segments = root / "segments.csv"
+    if segments.is_file():
+        with segments.open(encoding="utf-8", newline="") as handle:
+            first = next(csv.DictReader(handle), None)
+        try:
+            rate = float((first or {}).get("sample_rate_hz") or 0)
+        except (TypeError, ValueError):
+            rate = 0.0
+        if rate > 0:
+            return rate
+    try:
+        rate = float(mapping.get("sample_rate_hz") or 0)
+    except (TypeError, ValueError):
+        rate = 0.0
+    return rate if rate > 0 else None
+
 
 def _prepare_upload(upload_id: str) -> tuple[Path, dict, Path]:
     directory, session = _session(upload_id)
@@ -264,9 +327,7 @@ def _prepare_upload(upload_id: str) -> tuple[Path, dict, Path]:
                 if not str(target).startswith(str(extract_root.resolve()) + "/"):
                     raise HTTPException(400, "压缩包包含非法路径")
             archive.extractall(extract_root)
-    roots = [p for p in extract_root.iterdir() if p.is_dir()]
-    prepared = roots[0] if len(roots) == 1 else extract_root
-    return directory, session, prepared
+    return directory, session, _package_root(extract_root)
 
 @router.put("/upload-sessions/{upload_id}/file")
 async def upload_file(upload_id: str, file: UploadFile = File(...), user: User = Depends(require_roles("admin", "researcher"))):
@@ -286,30 +347,55 @@ def probe_upload(upload_id: str, user: User = Depends(require_roles("admin", "re
     probed = probe_zip(prepared, session.get("filename", "")) if prepared.is_file() and prepared.suffix.lower() == ".zip" else probe_path(prepared, session.get("filename", ""))
     return {"upload_id": upload_id, "root": str(prepared), **probed}
 
+def _segment_preview(root: Path, overview: dict, limit: int = 12) -> dict:
+    """First segment rows plus statistics of one window, for the import preview."""
+    with (root / "segments.csv").open(encoding="utf-8", newline="") as handle:
+        head = list(itertools.islice(csv.DictReader(handle), limit))
+    signal_stats: list[dict] = []
+    if not head:
+        return {"head": head, "signal_stats": signal_stats}
+    filename = str(head[0].get("file") or "")
+    signal_path = root / "signals" / (filename if filename.endswith(".npy") else f"{filename}.npy")
+    if not signal_path.exists():
+        signal_path = root / (filename if filename.endswith(".npy") else f"{filename}.npy")
+    signal = np.load(signal_path, mmap_mode="r")
+    start = int(head[0].get("start") or 0)
+    length = int(head[0].get("length") or min(signal.shape[0], 2048))
+    window = np.asarray(signal[start:start + length], dtype=np.float64)
+    details = overview.get("channel_details") or overview.get("channels") or []
+    width = window.shape[1] if window.ndim > 1 else 0
+    for index, channel in enumerate(details[:width]):
+        if isinstance(channel, str):
+            name, role, unit = channel, "signal", ""
+        else:
+            name = str(channel.get("name") or f"channel_{index}")
+            role = str(channel.get("role") or "signal")
+            unit = str(channel.get("unit") or "")
+        values = window[:, index]
+        signal_stats.append({"channel": name, "role": role, "unit": unit, "mean": round(float(values.mean()), 8), "std": round(float(values.std()), 8), "min": round(float(values.min()), 8), "max": round(float(values.max()), 8)})
+    return {"head": head, "signal_stats": signal_stats}
+
+
 @router.post("/upload-sessions/{upload_id}/preview")
 def preview_upload(upload_id: str, payload: dict, user: User = Depends(require_roles("admin", "researcher"))):
     directory, session = _session(upload_id)
     if session["owner_id"] != user.id: raise HTTPException(404, "上传会话不存在")
     _, _, prepared = _prepare_upload(upload_id)
     mapping = payload.get("mapping") if isinstance(payload.get("mapping"), dict) else payload
+    if _normalized_package(prepared):
+        sample_rate = _package_sample_rate(prepared, mapping)
+        if sample_rate is None:
+            raise HTTPException(422, "压缩包已包含标准 segments.csv，但没有声明采样率；请在映射中填写采样率后重试")
+        overview = manifest(prepared, "preview", "preview", "preview", default_sample_rate_hz=sample_rate).get("overview") or {}
+        try:
+            rows = _segment_preview(prepared, overview)
+        except (OSError, ValueError, KeyError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"overview": {**overview, "sample_rate_hz": overview.get("sampling_rate")}, **rows}
     preview_root = Path(tempfile.mkdtemp(prefix="preview-", dir=directory))
     try:
         overview = build_normalized_dataset(prepared, preview_root, mapping)
-        segments_path = preview_root / "segments.csv"
-        with segments_path.open(encoding="utf-8", newline="") as handle:
-            reader = csv.DictReader(handle)
-            head = list(itertools.islice(reader, 12))
-        signal_stats = []
-        if head:
-            signal_path = preview_root / "signals" / head[0]["file"]
-            signal = np.load(signal_path, mmap_mode="r")
-            start = int(head[0].get("start") or 0)
-            length = int(head[0].get("length") or min(signal.shape[0], 2048))
-            window = np.asarray(signal[start:start + length], dtype=np.float64)
-            for index, channel in enumerate(overview.get("channels", [])):
-                values = window[:, index]
-                signal_stats.append({"channel": channel.get("name", f"ch_{index}"), "role": channel.get("role", "signal"), "unit": channel.get("unit", ""), "mean": round(float(values.mean()), 8), "std": round(float(values.std()), 8), "min": round(float(values.min()), 8), "max": round(float(values.max()), 8)})
-        return {"overview": overview, "head": head, "signal_stats": signal_stats}
+        return {"overview": overview, **_segment_preview(preview_root, overview)}
     except (OSError, ValueError, KeyError) as exc:
         raise HTTPException(400, str(exc)) from exc
     finally:
@@ -344,8 +430,8 @@ def complete_upload(
     directory, session, prepared = _prepare_upload(upload_id)
     if db.scalar(select(DatasetVersion).where(DatasetVersion.dataset_id == dataset_id, DatasetVersion.version == version)):
         raise HTTPException(409, "数据集版本已存在")
-    normalized = prepared
-    if not (prepared.is_dir() and (prepared / "segments.csv").exists() and (prepared / "signals").exists()):
+    normalized = prepared if _normalized_package(prepared) else None
+    if normalized is None:
         if not config:
             raise HTTPException(400, "需要先探测文件并提交字段映射")
         normalized = directory / "dataset-normalized"
@@ -353,12 +439,17 @@ def complete_upload(
             overview = build_normalized_dataset(prepared, normalized, config)
         except (OSError, ValueError) as exc:
             raise HTTPException(400, str(exc)) from exc
-    data = manifest(normalized, dataset_id, version, name, include_checksum=True)
-    if "overview" in locals():
-        data["overview"] = {**data.get("overview", {}), **overview, "sampling_rate": overview["sample_rate_hz"]}
+        data = manifest(normalized, dataset_id, version, name, include_checksum=True, default_sample_rate_hz=overview["sample_rate_hz"])
+        data["overview"] = {**overview, "sampling_rate": overview["sample_rate_hz"]}
         data["format"] = overview["format"]
         data["mapping"] = config
-    data["format"] = data.get("format", "directory")
+    else:
+        sample_rate = _package_sample_rate(normalized, config)
+        if sample_rate is None:
+            raise HTTPException(422, "压缩包已包含标准 segments.csv，但没有声明采样率；请在映射中填写采样率后重试")
+        data = manifest(normalized, dataset_id, version, name, include_checksum=True, default_sample_rate_hz=sample_rate)
+        data["format"] = "gearsense_normalized_v2"
+        data["mapping"] = {"source": "normalized_package", "sample_rate_hz": sample_rate}
     if data["validation"]["status"] == "invalid": raise HTTPException(400, "上传内容中没有可用数据文件")
     item = DatasetVersion(id=uuid.uuid4().hex, dataset_id=dataset_id, version=version, name=name, source_uri=normalized.as_uri(), source_type="browser_upload", manifest=data, status="validated", owner_id=user.id); db.add(item); db.commit(); db.refresh(item)
     (settings.data_root / "uploads" / upload_id / "session.json").unlink(missing_ok=True)
@@ -602,7 +693,7 @@ def seed_legacy(db: Session, owner_id: str):
         try: definition, rows = legacy_dataset(dataset_id)
         except (OSError, ValueError): continue
         prepared = split_rows(rows); source = dataset_root().resolve()
-        data = manifest(source, dataset_id, "legacy", definition["name"])
+        data = manifest(source, dataset_id, "legacy", definition["name"], default_sample_rate_hz=A6_SAMPLE_RATE_HZ)
         data.update({"format": "a6_dataset_clean", "segment_count": len(rows), "window": int(rows[0]["length"]), "classes": [{"id": cls, "name": CLASS_CN[definition["subset"]].get(cls, cls), "segments": sum(r["cls"] == cls for r in rows)} for cls in sorted({r["cls"] for r in rows})], "split": {"train": sum(r["split"] == "train" for r in prepared), "gap": sum(r["split"] == "gap" for r in prepared), "test": sum(r["split"] == "test" for r in prepared)}, "validation": {"status": "validated", "errors": []}})
         db.add(DatasetVersion(id=uuid.uuid4().hex, dataset_id=dataset_id, version="legacy", name=definition["name"], source_uri=source.as_uri(), source_type="legacy_local", manifest=data, status="validated", owner_id=owner_id))
     db.commit()
@@ -618,7 +709,7 @@ def normalize_legacy(db: Session) -> None:
         if isinstance(classes, list) and (not classes or isinstance(classes[0], dict)) and all("train" in entry and "test" in entry for entry in classes) and item.manifest.get("overview", {}).get("channel_stats") is not None:
             continue
         try:
-            item.manifest = {**item.manifest, **manifest(source, item.dataset_id, item.version, item.name)}
+            item.manifest = {**item.manifest, **manifest(source, item.dataset_id, item.version, item.name, default_sample_rate_hz=A6_SAMPLE_RATE_HZ)}
             item.manifest["format"] = "a6_dataset_clean"
             changed = True
         except (OSError, ValueError): continue

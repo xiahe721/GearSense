@@ -182,6 +182,25 @@ export type SignalPreview = {
   histogram: Array<{ value: number; count: number; lower: number; upper: number }>;
   frequency_unit: string;
 };
+export type FeatureGroupOption = { id: string; label: string };
+export type FeatureOption = {
+  id: string;
+  label: string;
+  groups: FeatureGroupOption[];
+  dimension: number | null;
+  available: boolean;
+  reason: string | null;
+};
+export type DatasetFeatureOptions = {
+  options: FeatureOption[];
+  sample_rate_hz: number;
+  band_limit_hz: number;
+  channel_count: number;
+  channels: Array<{ index: number; name: string; role: string; unit: string; source_column: string; label: string }>;
+};
+export async function datasetFeatureOptions(versionId: string) {
+  return request<DatasetFeatureOptions>(`/api/v1/datasets/${versionId}/feature-options`);
+}
 export async function previewUpload(uploadId: string, mapping: Record<string, unknown>) {
   return request<DatasetPreview>(`/api/v1/datasets/upload-sessions/${uploadId}/preview`, {
     method: "POST",

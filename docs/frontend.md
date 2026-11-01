@@ -22,6 +22,8 @@ Use TanStack Query for server-owned data that needs loading, error, refresh, or 
 
 Prefer explicit loading, empty, success, and error states. Bound large tables and signal previews with server-side pagination or sampling instead of rendering entire datasets in the browser.
 
+Feature choices in the training workflow are server-derived: read `GET /api/v1/datasets/{version_id}/feature-options` for the available feature modes, their groups, and their real dimensions for the selected dataset. Do not hard-code feature counts or assume the A6 layout; datasets with different channel roles and sample rates produce different dimensions, and modes the dataset cannot support are returned as unavailable with a reason.
+
 ## Design Tokens
 
 Treat `styles.css` and `appearance.ts` as the source of truth. Prefer tokens over one-off values so light/dark mode and user-selected color schemes stay coherent.

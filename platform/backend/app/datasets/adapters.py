@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import itertools
+import math
 import re
 import tempfile
 import zipfile
@@ -18,6 +19,9 @@ MATLAB_SUFFIXES = {".m"}
 ARRAY_SUFFIXES = {".npy", ".npz", ".mat"}
 SUPPORTED_SUFFIXES = TABLE_SUFFIXES | MATLAB_SUFFIXES | ARRAY_SUFFIXES
 NUMBER = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
+
+#: columns every normalized ``segments.csv`` carries; ``meta_*`` columns follow
+SEGMENT_FIELDS = ("file", "cls", "cls_cn", "start", "length", "group_id", "sample_rate_hz")
 
 
 def _as_float(value: str) -> float | None:
@@ -436,15 +440,24 @@ def probe_zip(path: Path, dataset_name: str = "") -> dict[str, Any]:
 
 
 def _resolve_columns(headers: list[str], configured: list[Any] | None) -> list[int]:
-    if configured:
-        result = []
-        for value in configured:
-            if isinstance(value, int) or str(value).isdigit():
-                result.append(int(value))
-            elif value in headers:
-                result.append(headers.index(value))
-        return result
-    return [index for index, header in enumerate(headers) if header.startswith("column_")]
+    if not configured:
+        return [index for index, header in enumerate(headers) if header.startswith("column_")]
+    result: list[int] = []
+    missing: list[str] = []
+    for value in configured:
+        if isinstance(value, int) or str(value).isdigit():
+            index = int(value)
+            if 0 <= index < len(headers):
+                result.append(index)
+            else:
+                missing.append(str(value))
+        elif value in headers:
+            result.append(headers.index(value))
+        else:
+            missing.append(str(value))
+    if missing:
+        raise ValueError(f"映射中的通道列不存在: {'、'.join(missing)}")
+    return result
 
 
 def _load_source(path: Path, mapping: dict[str, Any]) -> tuple[np.ndarray, list[str] | None, list[str]]:
@@ -454,16 +467,10 @@ def _load_source(path: Path, mapping: dict[str, Any]) -> tuple[np.ndarray, list[
         import pyarrow.parquet as parquet
 
         headers = list(parquet.ParquetFile(path).schema.names)
-        configured = mapping.get("channel_columns") or []
-        channel_names = []
-        for value in configured:
-            if isinstance(value, int) or str(value).isdigit():
-                index = int(value)
-                if 0 <= index < len(headers):
-                    channel_names.append(headers[index])
-            elif value in headers:
-                channel_names.append(value)
+        channel_names = [headers[index] for index in _resolve_columns(headers, mapping.get("channel_columns"))]
         label_name = mapping.get("label_column")
+        if label_name and label_name not in headers:
+            raise ValueError(f"映射中的标签列不存在: {label_name}")
         if not channel_names:
             schema = parquet.ParquetFile(path).schema_arrow
             channel_names = [name for name in headers if name != label_name and (arrow.types.is_integer(schema.field(name).type) or arrow.types.is_floating(schema.field(name).type))]
@@ -483,14 +490,25 @@ def _load_source(path: Path, mapping: dict[str, Any]) -> tuple[np.ndarray, list[
         channel_indices = _resolve_columns(headers, mapping.get("channel_columns"))
         if not channel_indices:
             channel_indices = [index for index in range(len(headers)) if headers[index] not in {mapping.get("label_column"), mapping.get("time_column")}]
-        label_index = headers.index(mapping["label_column"]) if mapping.get("label_column") in headers else None
+        label_column = mapping.get("label_column")
+        label_index = headers.index(label_column) if label_column in headers else None
+        if label_column and label_index is None:
+            raise ValueError(f"映射中的标签列不存在: {label_column}")
         max_samples = int(mapping.get("_max_samples") or 0)
         if archive:
             kwargs = {"delimiter": archive["delimiter"], "skiprows": archive["data_start_line"], "usecols": channel_indices, "dtype": np.float32, "ndmin": 2}
             if max_samples:
                 kwargs["max_rows"] = max_samples
             matrix = np.loadtxt(path, **kwargs)
-            return matrix, None, [headers[index] for index in channel_indices]
+            labels = None
+            if label_index is not None:
+                label_kwargs = {"delimiter": archive["delimiter"], "skiprows": archive["data_start_line"], "usecols": (label_index,), "dtype": str, "ndmin": 1}
+                if max_samples:
+                    label_kwargs["max_rows"] = max_samples
+                labels = [str(value).strip() for value in np.atleast_1d(np.loadtxt(path, **label_kwargs))]
+                if len(labels) != matrix.shape[0]:
+                    raise ValueError(f"标签列与数据行数不一致: {path.name}")
+            return matrix, labels, [headers[index] for index in channel_indices]
         with path.open(encoding="utf-8-sig", errors="replace") as header_stream:
             sample_text = "".join(itertools.islice(header_stream, 8))
         delimiter = _delimiter(sample_text, suffix, mapping.get("delimiter"))
@@ -529,6 +547,22 @@ def _load_source(path: Path, mapping: dict[str, Any]) -> tuple[np.ndarray, list[
     return np.asarray(array, dtype=np.float32), None, [f"channel_{index}" for index in range(array.shape[1])]
 
 
+def _segment_fieldnames(records: list[dict[str, Any]]) -> list[str]:
+    """Stable column order covering the union of optional ``meta_*`` keys."""
+    extra = sorted({key for record in records for key in record} - set(SEGMENT_FIELDS))
+    return [*SEGMENT_FIELDS, *extra]
+
+
+def _require_sample_rate(value: Any) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        number = 0.0
+    if not math.isfinite(number) or number <= 0:
+        raise ValueError("采样率必须是正数（sample_rate_hz），请在导入映射中填写采样率")
+    return number
+
+
 def build_normalized_dataset(source: Path, output: Path, mapping: dict[str, Any]) -> dict[str, Any]:
     output.mkdir(parents=True, exist_ok=True)
     signals = output / "signals"
@@ -542,7 +576,7 @@ def build_normalized_dataset(source: Path, output: Path, mapping: dict[str, Any]
     selected = set(mapping.get("files") or [item.name if isinstance(item, Path) and source.is_file() else str(item.relative_to(source)) if isinstance(item, Path) else item for item in candidates])
     window = max(1, int(mapping.get("window_length", 2048)))
     hop = max(1, int(mapping.get("hop_length", window)))
-    sample_rate = float(mapping.get("sample_rate_hz") or 1)
+    sample_rate = _require_sample_rate(mapping.get("sample_rate_hz"))
     file_labels = mapping.get("file_labels") or {}
     file_groups = mapping.get("file_groups") or {}
     file_metadata = mapping.get("file_metadata") or {}
@@ -556,6 +590,7 @@ def build_normalized_dataset(source: Path, output: Path, mapping: dict[str, Any]
     records: list[dict[str, Any]] = []
     channel_names: list[str] = []
     source_shapes: list[dict[str, Any]] = []
+    expected_channels: int | None = None
     for item_number, item in enumerate(candidates):
         if max_files and item_number >= max_files:
             break
@@ -576,6 +611,13 @@ def build_normalized_dataset(source: Path, output: Path, mapping: dict[str, Any]
             matrix, labels, names = _load_source(item, preview_mapping)
         if matrix.ndim != 2 or matrix.shape[1] == 0 or matrix.shape[0] < window:
             continue
+        if expected_channels is None:
+            expected_channels = int(matrix.shape[1])
+        elif matrix.shape[1] != expected_channels:
+            raise ValueError(
+                f"文件 {relative} 有 {matrix.shape[1]} 个通道，"
+                f"与其他文件的 {expected_channels} 个通道不一致"
+            )
         source_shapes.append({"file": relative, "shape": [int(matrix.shape[0]), int(matrix.shape[1])]})
         channel_names = channel_names or names
         stem = Path(relative).stem
@@ -604,7 +646,7 @@ def build_normalized_dataset(source: Path, output: Path, mapping: dict[str, Any]
     if not records:
         raise ValueError("没有生成有效窗口，请检查通道映射、窗口长度和文件内容")
     with (output / "segments.csv").open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(records[0]))
+        writer = csv.DictWriter(handle, fieldnames=_segment_fieldnames(records), restval="")
         writer.writeheader()
         writer.writerows(records)
     channel_descriptions = []
@@ -617,5 +659,5 @@ def build_normalized_dataset(source: Path, output: Path, mapping: dict[str, Any]
             "role": configured.get("role") or "signal",
             "unit": configured.get("unit") or "",
         })
-    recorded_duration = sum(shape["shape"][0] for shape in source_shapes) / sample_rate if sample_rate > 0 else 0
+    recorded_duration = sum(shape["shape"][0] for shape in source_shapes) / sample_rate
     return {"format": "gearsense_normalized_v2", "sample_rate_hz": sample_rate, "duration_s": round(recorded_duration, 1), "window": window, "hop_length": hop, "channel_count": len(channel_descriptions), "channels": channel_descriptions, "source_shapes": source_shapes, "segment_count": len(records), "file_count": len({record["file"] for record in records}), "group_count": len({record["group_id"] for record in records}), "classes": [{"id": label, "name": label, "segments": sum(record["cls"] == label for record in records)} for label in sorted({record["cls"] for record in records})], "validation": {"status": "validated", "errors": []}}

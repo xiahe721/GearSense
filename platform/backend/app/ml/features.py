@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-A6 —— 共享工具: 段级特征、可分性度量、文件内时间划分
+A6 —— 共享工具: A6 预设常量、段级紧凑特征、可分性度量、文件内时间划分
 ================================================================================
 
-平台训练与数据分析流程共用这些函数, 避免同一段逻辑抄两遍。
+平台训练、预测与数据分析流程共用这些函数, 避免同一段逻辑抄两遍。紧凑特征集
+(17 维) 是 A6 实验的固定定义, 只有 A6 通道布局的数据集可以使用; 其他数据集
+使用 :mod:`app.ml.feature_registry` 中按数据集规格生成的完整手工特征。
 
 只依赖 numpy + matplotlib 的字体设置(不引入 scipy/sklearn)。
 """
@@ -15,16 +17,13 @@ from pathlib import Path
 
 import numpy as np
 
-# ---- 与数据格式相关的常量 ----
-FS = 5120.0
-BAND_LIMIT = 2000.0
-N_CHANNELS = 8
+from app.ml.dataset_spec import A6_BAND_LIMIT_HZ, A6_CHANNELS, A6_CHANNEL_LABELS, A6_SAMPLE_RATE_HZ
 
-CHANNELS = ["电机振动", "行星齿轮箱 x", "行星齿轮箱 y", "行星齿轮箱 z",
-            "电机扭矩", "减速器 x", "减速器 y", "减速器 z"]
-CH_SHORT = ["Ch1电机", "Ch2行星x", "Ch3行星y", "Ch4行星z",
-            "Ch5扭矩", "Ch6减速x", "Ch7减速y", "Ch8减速z"]
-VIB = [0, 1, 2, 3, 5, 6, 7]      # 振动通道(不含扭矩)
+# ---- A6 preset constants (shared by experiments and the compact feature set) ----
+FS = A6_SAMPLE_RATE_HZ
+BAND_LIMIT = A6_BAND_LIMIT_HZ
+N_CHANNELS = len(A6_CHANNELS)
+CH_SHORT = list(A6_CHANNEL_LABELS)
 
 CLASS_CN = {
     "bearingset": {"health": "健康", "inner": "内圈", "outer": "外圈",
@@ -46,7 +45,7 @@ SUB_LABEL = {"bearingset": "轴承箱", "gearset": "齿轮箱"}
 
 
 def build_feature_names() -> list[str]:
-    names = [f"std_{CH_SHORT[c]}" for c in range(8)]                       # 8
+    names = [f"std_{CH_SHORT[c]}" for c in range(N_CHANNELS)]                       # 8
     names += ["kurt_Ch1", "crest_Ch1", "kurt_Ch6", "crest_Ch6"]           # 4
     names += ["band0_500_Ch6", "band500_1000_Ch6",
               "band1000_1500_Ch6", "band1500_2000_Ch6"]                   # 4

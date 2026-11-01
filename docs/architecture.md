@@ -42,7 +42,7 @@ The production Compose stack uses Nginx to serve the built frontend and proxy AP
 | `platform/backend/app/schemas/` | Pydantic request and response shapes. |
 | `platform/backend/app/db/` | SQLAlchemy models, sessions, and database setup. |
 | `platform/backend/app/datasets/` and `app/storage/` | File-format adaptation, manifests, filesystem access, and object storage. |
-| `platform/backend/app/ml/` | Shared feature extraction, preprocessing, split construction, training, and inference logic. |
+| `platform/backend/app/ml/` | Dataset specs, feature registry, preprocessing, split construction, training, and inference logic. |
 | `platform/backend/app/jobs/` and `platform/worker/` | Queue integration, job execution, and worker process entry point. |
 | `infra/` | Container builds, Compose services, and Nginx routing. |
 
@@ -56,11 +56,11 @@ The dataset API lists registered versions and reads their manifests. Import adap
 
 ### Training and evaluation
 
-The workflow API stores the selected dataset version and training configuration. The job API persists a job record before dispatch. In development, an in-process executor is used if Redis is unavailable. In production, job dispatch requires Redis/RQ and a worker consuming the same queue. The worker loads the job and dataset, calls shared ML code, updates progress and status, and writes run artifacts to persistent storage. Evaluation output is stored on the job and is rendered by the Jobs page.
+The workflow API stores the selected dataset version and training configuration. The job API persists a job record before dispatch and rejects feature requests the dataset cannot support. In development, an in-process executor is used if Redis is unavailable. In production, job dispatch requires Redis/RQ and a worker consuming the same queue. The worker loads the job and dataset, resolves the feature spec against the dataset's channel roles and sampling rate, calls shared ML code, updates progress and status, and writes run artifacts to persistent storage. Evaluation output and the resolved feature spec are stored on the job and rendered by the Jobs page.
 
 ### Model registration and prediction
 
-Registering a completed run creates a model record linked to its job and artifact URI. The prediction API resolves the selected model artifact, loads or downloads it into the model cache, validates signal values, runs inference, and stores the prediction result.
+Registering a completed run creates a model record linked to its job and artifact URI. The prediction API resolves the selected model artifact, loads or downloads it into the model cache, rebuilds features from the artifact's stored feature spec, validates the input channel count, runs inference, and stores the prediction result. Artifacts without a feature spec are rejected rather than guessed from the current dataset.
 
 ## Persistence
 

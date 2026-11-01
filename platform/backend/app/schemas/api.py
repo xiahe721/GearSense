@@ -12,7 +12,13 @@ class UserCreateRequest(BaseModel):
 class UserUpdateRequest(BaseModel):
     role: str | None = None
     is_active: bool | None = None
-class DatasetImportRequest(BaseModel): dataset_id: str; version: str = "v1"; name: str; path: str; checksum: bool = True
+class DatasetImportRequest(BaseModel):
+    dataset_id: str
+    version: str = "v1"
+    name: str
+    path: str
+    checksum: bool = True
+    sample_rate_hz: float | None = Field(default=None, gt=0, description="服务器目录没有声明采样率时必填")
 class DatasetUploadCompleteRequest(BaseModel):
     dataset_id: str
     version: str
@@ -30,8 +36,8 @@ class JobRequest(BaseModel):
     metadata_filter: dict[str, str] = Field(default_factory=dict)
     model_id: str = "random_forest"
     feature_mode: str = "compact"
-    feature_groups: list[str] = Field(default_factory=lambda: ["channel_std", "impulse", "spectrum"])
-    channels: list[int] = Field(default_factory=lambda: [5, 6, 7])
+    feature_groups: list[str] = Field(default_factory=list, description="空表示该特征模式的全部特征组")
+    channels: list[int] = Field(default_factory=list, description="空表示数据集全部通道")
     epochs: int = Field(default=8, ge=1, le=100)
     sample_limit: int = Field(default=1200, ge=200, le=6000)
     batch_size: int = Field(default=64, ge=8, le=256)

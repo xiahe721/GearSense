@@ -9,11 +9,30 @@ from app.config import settings
 from app.db.models import DatasetVersion, Job, RegisteredModel, User, Workflow
 from app.db.session import get_db
 from app.jobs.queue import enqueue, event
+from app.ml.dataset_spec import DatasetSpecError, dataset_spec_from_config
+from app.ml.feature_registry import FeatureSelectionError, resolve_channels, resolve_selection
 from app.schemas.api import JobRequest, RenameItemRequest
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 run_router = APIRouter(prefix="/runs", tags=["runs"])
 def view(job: Job): return {"id": job.id, "kind": job.kind, "status": job.status, "progress": job.progress, "stage": job.stage, "config": job.config, "result": job.result, "error": job.error, "cancel_requested": job.cancel_requested, "owner_id": job.owner_id, "created_at": job.created_at, "updated_at": job.updated_at}
+
+
+def _validate_feature_request(config: dict) -> None:
+    """Reject unsupported feature requests before a job is queued."""
+    try:
+        spec = dataset_spec_from_config(config)
+        if config.get("model_id") == "cnn_wavelet":
+            resolve_channels(spec, config.get("channels"))
+        else:
+            resolve_selection(
+                config.get("feature_mode", "compact"),
+                spec,
+                config.get("feature_groups"),
+                config.get("channels"),
+            )
+    except (DatasetSpecError, FeatureSelectionError) as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 def recover_stale_jobs(db: Session, max_age_minutes: int = 15) -> int:
@@ -51,6 +70,7 @@ def create_job(payload: JobRequest, user: User = Depends(require_roles("admin", 
         if not workflow or (workflow.owner_id != user.id and user.role != "admin"):
             raise HTTPException(404, "工作流不存在")
     config = payload.model_dump(); config["dataset_id"] = dataset.dataset_id; config["dataset_path"] = dataset.source_uri; config["dataset_name"] = dataset.name; config["dataset_manifest"] = dataset.manifest
+    _validate_feature_request(config)
     job = Job(id=uuid.uuid4().hex, config=config, owner_id=user.id, stage="排队中"); db.add(job); db.commit(); db.refresh(job); enqueue(job.id); return view(job)
 
 @router.get("/{job_id}")

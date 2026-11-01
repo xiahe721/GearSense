@@ -16,14 +16,16 @@ T_BINS = 128
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
-def make_scales() -> tuple[np.ndarray, np.ndarray]:
+def make_scales(sample_rate_hz: float = FS, band_limit_hz: float = F_HI) -> tuple[np.ndarray, np.ndarray]:
+    """CWT scales for a dataset's sampling rate and analysis bandwidth."""
     fc = pywt.central_frequency(WAVELET)
-    freqs = np.logspace(np.log10(F_HI), np.log10(F_LO), N_SCALES)
-    return fc * FS / freqs, freqs
+    upper = max(min(float(band_limit_hz), float(sample_rate_hz) / 2.0), F_LO * 1.01)
+    freqs = np.logspace(np.log10(upper), np.log10(F_LO), N_SCALES)
+    return fc * float(sample_rate_hz) / freqs, freqs
 
 
-def scalogram(x: np.ndarray, scales: np.ndarray) -> np.ndarray:
-    coef, _ = pywt.cwt(x, scales, WAVELET, sampling_period=1.0 / FS)
+def scalogram(x: np.ndarray, scales: np.ndarray, sample_rate_hz: float = FS) -> np.ndarray:
+    coef, _ = pywt.cwt(x, scales, WAVELET, sampling_period=1.0 / float(sample_rate_hz))
     amplitude = np.abs(coef)
     step = max(amplitude.shape[1] // T_BINS, 1)
     usable = (amplitude.shape[1] // step) * step

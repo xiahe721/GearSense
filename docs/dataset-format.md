@@ -18,9 +18,11 @@ custom-dataset.zip
 
 Each signal file is a two-dimensional NumPy matrix with rows as samples and columns as channels. This format does not require exactly eight channels. Existing A6 gear and bearing data uses eight channels; mapped imports can contain the selected numeric channels. Signal files should be readable by NumPy and all segment start/length ranges must fit within the referenced array.
 
+`sample_rate_hz` is the authoritative sampling rate when the package declares it in `segments.csv`; the uploader may supply a rate only when the package does not. Registration fails if neither source provides a positive rate. A normalized package keeps its own segmentation, so mapping settings for window length, hop length, channel columns, and label column do not apply to it; the browser preview reads the package's own segment index. Channel definitions come from the package manifest (or `metadata.csv` for A6 exports); without channel metadata the manifest describes generic channels and the dataset trains with the `rich` feature family only.
+
 The importer validates that the archive contains the segment index and signal directory, computes a manifest, and records class and file summaries. Temporal train/gap/test labels are calculated per file in sample order using a 60% train region, a 10% gap, and the remainder for testing. The gap helps reduce leakage between overlapping windows. Training can instead use the workflow's deterministic file-grouped random strategy when the dataset has enough distinct groups.
 
-The same directory structure can be registered from a mounted path by an administrator. Mounted imports are restricted to `A6_ALLOWED_IMPORT_ROOTS`; configure the allowlist narrowly for the deployment.
+The same directory structure can be registered from a mounted path by an administrator. Mounted registration does not transform files: when the directory contains `segments.csv`, it must declare `sample_rate_hz` in the file or in the registration form. Mounted imports are restricted to `A6_ALLOWED_IMPORT_ROOTS`; configure the allowlist narrowly for the deployment.
 
 ## Raw-File Mapping Import
 
@@ -42,7 +44,7 @@ Example mapping:
 }
 ```
 
-The server converts mapped inputs into the normalized `segments.csv` plus `signals/*.npy` layout. Windows are generated from sample zero at each hop until a full window no longer fits. If a label column is present, each window receives its most common label; otherwise the configured or inferred per-file label is used. Set the sample rate to the true acquisition rate because it affects time and frequency summaries.
+The server converts mapped inputs into the normalized `segments.csv` plus `signals/*.npy` layout. Windows are generated from sample zero at each hop until a full window no longer fits. If a label column is present, each window receives its most common label; otherwise the configured or inferred per-file label is used. `sample_rate_hz` is required and must be a positive number; it is written to every window and used for time and frequency summaries. Configured `channel_columns` must exist in every selected file, and all selected files must resolve to the same channel count — a mismatch fails the import with the offending filename instead of producing a mixed dataset. `meta_*` columns are the union of the metadata keys used by the selected files; a file that does not define a key leaves that cell empty.
 
 For arrays without a label column, the importer uses the file-specific label, `default_label`, a supported filename hint, or the source filename in that order. MATLAB `.m` text files must contain a numeric matrix literal. For matrix arrays, set orientation to `channels_by_samples` when channels occupy rows and samples occupy columns; otherwise samples are assumed to occupy rows.
 
