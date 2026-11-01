@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from app.config import settings
+from app.storage.uri import path_from_uri
 
 def enabled() -> bool:
     return bool(settings.object_storage_url and settings.object_storage_access_key and settings.object_storage_secret_key)
@@ -47,7 +48,7 @@ def key_from_uri(uri: str) -> str:
 def download_uri(uri: str, destination: Path) -> None:
     parsed = urlparse(uri)
     if parsed.scheme == "file":
-        source = Path(parsed.path)
+        source = path_from_uri(uri)
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(source.read_bytes())
         return

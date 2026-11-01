@@ -15,6 +15,7 @@ from app.db.session import Base
 from app.ml.training import dataset_for_config, preprocess_segment, split_rows
 from app.security import hash_password, verify_password
 from app.storage.filesystem import manifest
+from app.storage.uri import path_from_uri
 
 
 class PlatformCoreTests(unittest.TestCase):
@@ -43,6 +44,29 @@ class PlatformCoreTests(unittest.TestCase):
         self.assertEqual(definition["name"], "Custom")
         self.assertEqual(len(rows), 1)
         self.assertEqual(signal_root, root)
+
+    def test_windows_file_uri_keeps_the_drive_letter(self):
+        # file:///C:/Users/xxx/dataset must not become "\\C:\\Users\\xxx\\dataset"
+        resolved = path_from_uri("file:///C:/Users/xxx/dataset", windows=True)
+        self.assertEqual(resolved.as_posix(), "C:/Users/xxx/dataset")
+        self.assertFalse(str(resolved).startswith("\\"))
+        self.assertFalse(str(resolved).startswith("/"))
+
+    def test_windows_file_uri_decodes_escapes_and_accepts_localhost(self):
+        self.assertEqual(path_from_uri("file:///C:/Users/xxx/my%20data", windows=True).as_posix(), "C:/Users/xxx/my data")
+        self.assertEqual(path_from_uri("file://localhost/C:/Users/xxx/data", windows=True).as_posix(), "C:/Users/xxx/data")
+        self.assertEqual(path_from_uri("file://C:/Users/xxx/data", windows=True).as_posix(), "C:/Users/xxx/data")
+
+    def test_windows_unc_file_uri_keeps_the_server(self):
+        self.assertEqual(path_from_uri("file://server/share/data", windows=True).as_posix(), "//server/share/data")
+
+    def test_posix_file_uri_is_unchanged(self):
+        self.assertEqual(path_from_uri("file:///home/ryan/my%20data", windows=False), Path("/home/ryan/my data"))
+        self.assertEqual(path_from_uri("/home/ryan/data", windows=False), Path("/home/ryan/data"))
+
+    def test_plain_paths_pass_through(self):
+        self.assertEqual(str(path_from_uri("C:\\Users\\xxx\\dataset")), "C:\\Users\\xxx\\dataset")
+        self.assertEqual(path_from_uri(Path("/srv/data")), Path("/srv/data"))
 
     def test_password_hash_round_trip(self):
         encoded = hash_password("correct horse battery staple")

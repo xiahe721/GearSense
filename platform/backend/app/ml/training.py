@@ -5,13 +5,13 @@ import random
 import threading
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import unquote, urlparse
 
 import numpy as np
 
 from app.config import settings
 from app.ml.features import CLASS_CN, DATASETS, SUB_LABEL, COND_LABEL, build_feature_names, seg_features
 from app.ml.features_ext import feature_names as rich_feature_names, window_features
+from app.storage.uri import path_from_uri
 
 CHANNELS = ["Ch1 电机振动", "Ch2 行星齿轮箱 x", "Ch3 行星齿轮箱 y", "Ch4 行星齿轮箱 z", "Ch5 电机扭矩", "Ch6 减速器 x", "Ch7 减速器 y", "Ch8 减速器 z"]
 MODEL_DEFS = [
@@ -46,7 +46,7 @@ def dataset_for_config(config: dict[str, Any]):
         definition, rows = legacy_dataset(config["dataset_id"])
         root = dataset_root()
     else:
-        root = Path(unquote(urlparse(source_uri).path)) if str(source_uri).startswith("file:") else Path(source_uri)
+        root = path_from_uri(source_uri)
         segments = root / "segments.csv"
         if not segments.exists():
             raise FileNotFoundError(f"dataset manifest not found at {segments}")

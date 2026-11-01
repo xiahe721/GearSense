@@ -9,7 +9,6 @@ import uuid
 import zipfile
 from collections import Counter
 from pathlib import Path
-from urllib.parse import unquote, urlparse
 import numpy as np
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy import select
@@ -24,6 +23,7 @@ from app.ml.training import CHANNELS, FEATURE_MODES, MODEL_DEFS, dataset_root, l
 from app.schemas.api import DatasetImportRequest, DatasetUploadCompleteRequest, RenameItemRequest
 from app.storage.filesystem import manifest, resolve_import_path
 from app.storage.object_store import enabled as object_storage_enabled, presigned_put, download as download_object
+from app.storage.uri import path_from_uri
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
 version_router = APIRouter(prefix="/dataset-versions", tags=["dataset-versions"])
@@ -114,7 +114,7 @@ def detail(version_id: str, user: User = Depends(current_user), db: Session = De
             "classes": list(class_counts.values()),
             "split": {key: split_counts.get(key, 0) for key in ("train", "gap", "test")},
         })
-    root = Path(unquote(urlparse(item.source_uri).path))
+    root = path_from_uri(item.source_uri)
     overview["duration_s"] = recorded_duration(root, overview, legacy_rows)
     manifest_data["overview"] = overview
     result["manifest"] = manifest_data
@@ -125,7 +125,7 @@ def _dataset_upload_directory(item: DatasetVersion) -> Path | None:
     if item.source_type != "browser_upload":
         return None
     uploads_root = (settings.data_root / "uploads").resolve()
-    source_path = Path(unquote(urlparse(item.source_uri).path)).resolve()
+    source_path = path_from_uri(item.source_uri).resolve()
     try:
         relative = source_path.relative_to(uploads_root)
     except ValueError:
@@ -187,7 +187,7 @@ def source_files(
     item = db.get(DatasetVersion, version_id)
     if not item:
         raise HTTPException(404, "数据集版本不存在")
-    root = Path(unquote(urlparse(item.source_uri).path)).resolve()
+    root = path_from_uri(item.source_uri).resolve()
     if not root.exists():
         raise HTTPException(404, "数据集源文件不存在")
     supported = SUPPORTED_SUFFIXES | {".json"}
@@ -377,7 +377,7 @@ def signal_preview(
 ):
     item = db.get(DatasetVersion, version_id)
     if not item: raise HTTPException(404, "数据集版本不存在")
-    root = Path(unquote(urlparse(item.source_uri).path))
+    root = path_from_uri(item.source_uri)
     segments = root / "segments.csv"
     if not segments.exists(): raise HTTPException(404, "该数据集没有可预览的 segments.csv")
     with segments.open(encoding="utf-8", newline="") as handle:
@@ -501,7 +501,7 @@ def segment_catalog(
     item = db.get(DatasetVersion, version_id)
     if not item:
         raise HTTPException(404, "数据集版本不存在")
-    root = Path(unquote(urlparse(item.source_uri).path))
+    root = path_from_uri(item.source_uri)
     segments = root / "segments.csv"
     if not segments.exists():
         raise HTTPException(404, "该数据集没有可查看的 segments.csv")
