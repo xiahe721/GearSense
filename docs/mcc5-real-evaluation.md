@@ -90,6 +90,21 @@ the gearbox intermediate-shaft bearing seat).
   Chen et al., *Multi-mode Fault Diagnosis Datasets of Gearbox Under Variable
   Working Conditions*, Data in Brief, 2024, doi:10.1016/j.dib.2024.110453.
 
+## Reproduce
+
+After the 240 CSVs are normalized to a directory containing `manifest.json`,
+`segments.csv`, and `signals/`:
+
+```bash
+A6_DATA_ROOT=/path/to/data PYTHONPATH=platform/backend \
+  python experiments/mcc5_real_evaluation.py \
+  --normalized /path/to/normalized --mode auto
+```
+
+The script uses the same feature extraction, file-disjoint split, threshold
+selection, and scoring code as the web application; it writes the full result
+JSON next to the dataset.
+
 ## Local artifacts
 
 The verified download and derived data are kept outside the repository on the
