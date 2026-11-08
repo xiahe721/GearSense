@@ -48,6 +48,8 @@ The server converts mapped inputs into the normalized `segments.csv` plus `signa
 
 For arrays without a label column, the importer uses the file-specific label, `default_label`, a supported filename hint, or the source filename in that order. MATLAB `.m` text files must contain a numeric matrix literal. For matrix arrays, set orientation to `channels_by_samples` when channels occupy rows and samples occupy columns; otherwise samples are assumed to occupy rows.
 
+Set the mapping's `task_type` to `multilabel` to import compound fault data. Each per-file or per-window label cell is parsed into atomic faults separated by `＋`, `+`, `,`, `;`, `|`, or `、`; `正常`/`normal`/`[]` means no annotated fault and cannot be mixed with fault tokens in one cell. The normalized `segments.csv` then gains a `labels` JSON column, `cls` holds the canonical combination, and the manifest records `task_type`, `label_sets`, and `atomic_labels`. Omitting `task_type` keeps the single-label layout and files unchanged.
+
 The importer recognizes the A6 DAQ export layout with a metadata block, a `Data` line, and tab-delimited samples. The `Legend` row supplies channel names and `Total Data Rows` is included in the probe when available. Filename tokens such as `Chipped_20_0` may suggest class and operating-condition metadata; review these suggestions before registration. MCC5-THU-style CSV headers use the same mapping flow.
 
 ## Supported Formats and Dependencies

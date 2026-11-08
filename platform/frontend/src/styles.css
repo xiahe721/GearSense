@@ -1621,3 +1621,28 @@ mdui-button-icon[classname~="mobile-drawer-close"] {
     padding: 24px;
   }
 }
+
+/* Multi-label (compound fault) presentation */
+.prediction-result {
+  display: grid;
+  gap: 14px;
+}
+.prediction-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 4px;
+}
+.prediction-result details {
+  border: 1px solid rgb(var(--mdui-color-outline-variant));
+  border-radius: var(--mdui-shape-corner-small);
+  padding: 8px 12px;
+}
+.prediction-result details summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: rgb(var(--mdui-color-on-surface-variant));
+}
+.prediction-result details[open] summary {
+  margin-bottom: 8px;
+}

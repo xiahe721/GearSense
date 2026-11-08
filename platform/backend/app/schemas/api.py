@@ -44,6 +44,12 @@ class JobRequest(BaseModel):
     seed: int = 0
     preprocessing: str = "dataset_default"
     split_strategy: str = "file_temporal"
+    task_type: str = "single"
+    multi_model: str = "random_forest"
+    tune_thresholds: bool = True
     parameters: dict[str, Any] = Field(default_factory=dict)
 class ModelRegisterRequest(BaseModel): name: str; version: str = "1"; job_id: str; metadata: dict[str, Any] = Field(default_factory=dict)
-class PredictionRequest(BaseModel): model_id: str; values: list[list[float]] = Field(min_length=1)
+class PredictionRequest(BaseModel):
+    model_id: str
+    values: list[list[float]] = Field(min_length=1)
+    window_ratio: float = Field(default=0.5, ge=0, le=1, description="复合故障：一个故障被文件检出的窗口比例")

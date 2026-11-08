@@ -14,7 +14,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 import numpy as np
 
-from app.ml import manual_features
+from app.ml import compound_features, manual_features
 from app.ml.dataset_spec import DatasetSpec, DatasetSpecError
 from app.ml.features import build_feature_names, seg_features
 
@@ -145,7 +145,36 @@ class ManualFamily(FeatureFamily):
         return manual_features.extract(segment, spec)
 
 
-FEATURE_FAMILIES: tuple[FeatureFamily, ...] = (ManualFamily(), CompactFamily())
+class CompoundFamily(FeatureFamily):
+    """MCC5-THU v2 features: 52 time, power-spectrum and envelope descriptors.
+
+    The MCC5 multi-fault experiments select this feature set, a 4096-point
+    window and either all channels or a vibration-only channel subset.  It is
+    available for every dataset because it only needs numeric channels.
+    """
+
+    id = "compound"
+    label = "复合故障特征 (MCC5 v2)"
+    groups = tuple(FeatureGroup(group_id, label) for group_id, label in compound_features.GROUPS)
+
+    def supports(self, spec: DatasetSpec) -> bool:
+        return spec.channel_count > 0
+
+    def unsupported_reason(self, spec: DatasetSpec) -> str:
+        return "数据集没有可用通道，无法计算复合故障特征"
+
+    def layout(self, spec: DatasetSpec) -> FeatureLayout:
+        slots = tuple(
+            FeatureSlot(group, channel, feature)
+            for group, channel, feature in compound_features.layout(spec)
+        )
+        return FeatureLayout(names=compound_features.names(spec), slots=slots)
+
+    def extract(self, segment: np.ndarray, spec: DatasetSpec) -> np.ndarray:
+        return compound_features.extract(segment, spec)
+
+
+FEATURE_FAMILIES: tuple[FeatureFamily, ...] = (ManualFamily(), CompactFamily(), CompoundFamily())
 _FAMILIES_BY_ID = {family.id: family for family in FEATURE_FAMILIES}
 
 #: pseudo feature mode used by the wavelet CNN pipeline

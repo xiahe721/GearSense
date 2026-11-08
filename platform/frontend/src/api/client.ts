@@ -124,6 +124,7 @@ export type DatasetProbe = {
     shape?: number[];
     error?: string;
     suggested_label?: string;
+    suggested_labels?: string[];
     suggested_metadata?: Record<string, string>;
   }>;
 };

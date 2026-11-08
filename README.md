@@ -42,6 +42,7 @@ uv run uvicorn app.main:app --app-dir platform/backend --reload --port 8000
 - [Development guide](docs/development.md): conventions, configuration, migrations, and verification commands.
 - [Run and deploy](docs/deployment.md): local setup, Compose deployment, operations, and production requirements.
 - [Dataset format](docs/dataset-format.md): import layouts and supported source formats.
+- [Compound fault route](docs/multilabel.md): MCC5 multi-label import, training, evaluation, and prediction.
 - [External data root](data/README.md): persistent data and artifact layout.
 - [Research boundary](experiments/README.md): relationship between experiments and application code.
 

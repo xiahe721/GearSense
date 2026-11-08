@@ -11,6 +11,7 @@ from app.db.session import get_db
 from app.jobs.queue import enqueue, event
 from app.ml.dataset_spec import DatasetSpecError, dataset_spec_from_config
 from app.ml.feature_registry import FeatureSelectionError, resolve_channels, resolve_selection
+from app.ml.multilabel import CANDIDATE_MODELS
 from app.schemas.api import JobRequest, RenameItemRequest
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
@@ -20,13 +21,20 @@ def view(job: Job): return {"id": job.id, "kind": job.kind, "status": job.status
 
 def _validate_feature_request(config: dict) -> None:
     """Reject unsupported feature requests before a job is queued."""
+    task_type = str(config.get("task_type") or "single").strip().lower()
+    if task_type not in {"single", "multilabel"}:
+        raise HTTPException(422, f"未知的训练任务类型: {task_type}")
+    if task_type == "multilabel" and config.get("multi_model") not in {None, "auto"} | set(CANDIDATE_MODELS):
+        raise HTTPException(422, f"未知的复合故障模型: {config.get('multi_model')}")
     try:
         spec = dataset_spec_from_config(config)
         if config.get("model_id") == "cnn_wavelet":
+            if task_type == "multilabel":
+                raise HTTPException(422, "复合故障多标签路线暂不支持小波 CWT + CNN；请选择随机森林、极端随机树、SVM 或自动优化")
             resolve_channels(spec, config.get("channels"))
         else:
             resolve_selection(
-                config.get("feature_mode", "compact"),
+                config.get("feature_mode") or ("compound" if task_type == "multilabel" else "compact"),
                 spec,
                 config.get("feature_groups"),
                 config.get("channels"),

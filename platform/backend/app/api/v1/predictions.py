@@ -9,7 +9,7 @@ from app.auth.dependencies import current_user
 from app.config import settings
 from app.db.models import Prediction, RegisteredModel, User
 from app.db.session import get_db
-from app.ml import wavelet
+from app.ml import multilabel as ml_labels, wavelet
 from app.ml.dataset_spec import DatasetSpec, DatasetSpecError
 from app.ml.feature_registry import FeatureSelection, selection_from_metadata
 from app.ml.preprocessing import preprocess_segment
@@ -99,6 +99,70 @@ def _predict_cnn(payload: dict, values: np.ndarray) -> list[int]:
         return cnn(torch.from_numpy(scalogram.astype(np.float32)).to(wavelet.DEVICE)).argmax(1).cpu().tolist()
 
 
+def _predict_multilabel(trained: dict, values: np.ndarray, preprocessing: str, window_ratio: float) -> dict:
+    """Score non-overlapping windows and aggregate one fault set per file.
+
+    A model trained for compound faults learns one binary classifier per fault,
+    so a window can carry several labels at once.  Window-level labels are kept
+    in the response; the file-level decision uses the share of windows above the
+    model's per-label threshold.
+    """
+    try:
+        selection: FeatureSelection = selection_from_metadata(trained["feature_spec"])
+    except ValueError as exc:
+        raise HTTPException(409, f"模型特征定义不可用：{exc}") from exc
+    labels = [str(value) for value in trained.get("labels") or []]
+    if not labels:
+        raise HTTPException(409, "复合故障模型缺少标签定义，请重新训练")
+    positions = [int(value) for value in trained.get("feature_positions") or []]
+    if not positions:
+        raise HTTPException(409, "复合故障模型缺少通道定义，请重新训练")
+    thresholds = np.asarray(trained.get("thresholds") or [0.5] * len(labels), dtype=np.float64)
+    if thresholds.shape[0] != len(labels):
+        raise HTTPException(409, "复合故障模型的标签与阈值数量不一致")
+    window = int(selection.spec.window or trained["feature_spec"].get("window") or 0)
+    if window <= 0:
+        raise HTTPException(409, "复合故障模型缺少窗口长度定义")
+    count = int(values.shape[0] // window)
+    if count < 1:
+        raise HTTPException(422, f"复合故障诊断至少需要 {window} 行连续信号；当前只有 {values.shape[0]} 行")
+    features = np.stack(
+        [
+            selection.extract(
+                preprocess_segment(values[index * window : (index + 1) * window], preprocessing)
+            )
+            for index in range(count)
+        ]
+    )
+    if features.shape[1] <= max(positions):
+        raise HTTPException(409, "模型通道位置超出当前特征维度，请重新训练")
+    probabilities_matrix = ml_labels.probabilities(
+        trained["models"], features[:, positions], len(labels)
+    )
+    active = probabilities_matrix >= thresholds[None, :]
+    scores = probabilities_matrix.mean(axis=0)
+    detection = active.mean(axis=0)
+    detected = detection >= float(window_ratio)
+    names = [str(value) for value in trained.get("label_names") or labels]
+    return {
+        "task_type": "multilabel",
+        "prediction": [int(index) for index in np.flatnonzero(detected)],
+        "labels": labels,
+        "label_names": names,
+        "scores": [float(value) for value in scores],
+        "thresholds": [float(value) for value in thresholds],
+        "detection_ratio": [float(value) for value in detection],
+        "detected": [bool(value) for value in detected],
+        "window_ratio": float(window_ratio),
+        "window_length": window,
+        "windows": count,
+        "rows_used": count * window,
+        "window_labels": [
+            [names[index] for index in np.flatnonzero(row)] for row in active[:200]
+        ],
+        "window_label_count": count,
+    }
+
 @router.post("")
 def predict(payload: PredictionRequest, user: User = Depends(current_user), db: Session = Depends(get_db)):
     model = db.get(RegisteredModel, payload.model_id)
@@ -111,21 +175,39 @@ def predict(payload: PredictionRequest, user: User = Depends(current_user), db: 
     except DatasetSpecError as exc:
         raise HTTPException(409, f"模型特征定义不可用：{exc}") from exc
     values = _input_matrix(payload, spec)
-    try:
-        processed = preprocess_segment(values, trained.get("preprocessing") or "dataset_default")
-        prediction = _predict_cnn(trained, processed) if "state_dict" in trained else _predict_ml(trained, processed)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(422, f"推理失败: {exc}") from exc
-    result = {
-        "prediction": prediction,
-        "class_names": (model.metadata_json or {}).get("classes") or trained.get("classes") or [],
-        "model_id": model.id,
-        "feature_mode": trained["feature_spec"].get("family"),
-        "feature_count": trained["feature_spec"].get("feature_count"),
-        "input_shape": list(values.shape),
-    }
+    preprocessing = trained.get("preprocessing") or "dataset_default"
+    if trained.get("task_type") == "multilabel":
+        try:
+            result = _predict_multilabel(trained, values, preprocessing, payload.window_ratio)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(422, f"推理失败: {exc}") from exc
+        result.update(
+            {
+                "class_names": trained.get("label_names") or trained.get("classes") or [],
+                "model_id": model.id,
+                "feature_mode": trained["feature_spec"].get("family"),
+                "feature_count": trained["feature_spec"].get("feature_count"),
+                "input_shape": list(values.shape),
+            }
+        )
+    else:
+        try:
+            processed = preprocess_segment(values, preprocessing)
+            prediction = _predict_cnn(trained, processed) if "state_dict" in trained else _predict_ml(trained, processed)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(422, f"推理失败: {exc}") from exc
+        result = {
+            "prediction": prediction,
+            "class_names": (model.metadata_json or {}).get("classes") or trained.get("classes") or [],
+            "model_id": model.id,
+            "feature_mode": trained["feature_spec"].get("family"),
+            "feature_count": trained["feature_spec"].get("feature_count"),
+            "input_shape": list(values.shape),
+        }
     audit = Prediction(id=uuid.uuid4().hex, model_id=model.id, result=result, owner_id=user.id)
     db.add(audit)
     db.commit()

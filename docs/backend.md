@@ -43,9 +43,13 @@ ML code is shared under `app/ml/`, including feature extraction, preprocessing, 
 
 `app/ml/dataset_spec.py` describes one dataset version as a `DatasetSpec`: sampling rate, window, analysis bandwidth, and channels with explicit roles (`vibration`, `speed`, `torque`, `current`, `temperature`, `signal`). A6 remains an explicit preset (`A6_SPEC`); other datasets are described by their own manifest, so a new dataset does not inherit A6 channel indices, bands, or sample rate. Frequency and envelope features are computed for every channel except process quantities (`speed`, `torque`, `current`, `temperature`).
 
-`app/ml/feature_registry.py` resolves a feature request against that spec. `POST /jobs` applies the same resolution before queueing and returns `422` for an unsupported mode, group, or channel instead of silently falling back. Registered modes are `compact` (the A6 experiment set, 17 dimensions, A6 layout only) and `rich` (13 time, 9 frequency, and 5 envelope features per analysed channel). `GET /api/v1/datasets/{version_id}/feature-options` returns the modes, their actual dimensions, and channel roles for one dataset.
+`app/ml/feature_registry.py` resolves a feature request against that spec. `POST /jobs` applies the same resolution before queueing and returns `422` for an unsupported mode, group, or channel instead of silently falling back. Registered modes are `compact` (the A6 experiment set, 17 dimensions, A6 layout only), `rich` (13 time, 9 frequency, and 5 envelope features per analysed channel), and `compound` (MCC5 v2: 12 time/dimensionless, 20 power-spectrum, and 20 envelope-spectrum features per channel). `GET /api/v1/datasets/{version_id}/feature-options` returns the modes, their actual dimensions, and channel roles for one dataset.
 
 The worker stores the resolved `feature_spec` (family, groups, channels, sample rate, band limit, channel details, feature count, and the full feature-name list) plus the preprocessing choice in both the job result and the model artifact. Prediction rebuilds features from the artifact's spec only and reports the mode that actually ran. Artifacts written before `feature_spec` existed are rejected with a clear error and must be retrained.
+
+### Compound fault route
+
+Setting `task_type = "multilabel"` on a job switches `app/ml/training.py` to the MCC5 route. `app/ml/multilabel.py` owns label parsing, the file-aware train/validation/test split, one binary classifier per fault, validation-only threshold tuning, and multi-label metrics. The compound feature family is registered as `compound` in the feature registry. `app/api/v1/predictions.py` cuts input into non-overlapping windows, averages per-fault scores, and reports the window detection ratio. The single-label route and its artifact format are unchanged; old models remain valid.
 
 ## Configuration
 

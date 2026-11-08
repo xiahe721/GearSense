@@ -12,6 +12,14 @@ from typing import Any
 
 import numpy as np
 
+from app.ml.multilabel import (
+    LabelFormatError,
+    combination_display,
+    combination_text,
+    encode_labels,
+    parse_labels,
+)
+
 
 TEXT_SUFFIXES = {".csv", ".txt"}
 TABLE_SUFFIXES = TEXT_SUFFIXES | {".parquet"}
@@ -333,6 +341,32 @@ def _suggest_label(filename: str) -> str:
     return ""
 
 
+def _suggest_labels(filename: str) -> list[str]:
+    """Suggest every fault token present in a filename (MCC5 compound names).
+
+    Unlike :func:`_suggest_label`, which returns one legacy class string, this
+    returns the atomic fault set so the multi-label import can offer
+    ``teeth_break＋bearing_inner`` for a compound file.
+    """
+    value = filename.lower()
+    rules = [
+        (r"(?:^|[/_])chipped(?:[_./-]|$)", "chipped"),
+        (r"(?:^|[/_])surface(?:[_./-]|$)", "surface"),
+        (r"(?:^|[/_])root(?:[_./-]|$)", "root"),
+        (r"teeth[_ -]?break|tooth[_ -]?break|broken[_ -]?tooth", "teeth_break"),
+        (r"teeth[_ -]?crack", "teeth_crack"),
+        (r"miss(?:ing)?[_ -]?teeth", "miss_teeth"),
+        (r"gear[_ -]?pitting", "gear_pitting"),
+        (r"gear[_ -]?wear", "gear_wear"),
+        (r"pitting", "gear_pitting"),
+        (r"wear", "gear_wear"),
+        (r"bearing[_ -]?inner|inner[_ -]?race", "bearing_inner"),
+        (r"bearing[_ -]?outer|outer[_ -]?race", "bearing_outer"),
+    ]
+    tokens = {label for pattern, label in rules if re.search(pattern, value)}
+    return sorted(tokens, key=lambda token: (token.casefold(), token))
+
+
 def _suggest_metadata(filename: str) -> dict[str, str]:
     lower = filename.lower()
     result: dict[str, str] = {}
@@ -376,6 +410,7 @@ def probe_path(path: Path, dataset_name: str = "") -> dict[str, Any]:
         except Exception as exc:
             entry["error"] = str(exc)
         entry["suggested_label"] = _suggest_label(relative)
+        entry["suggested_labels"] = _suggest_labels(relative)
         entry["suggested_metadata"] = _suggest_metadata(relative)
         result.append(entry)
     tree = []
@@ -428,6 +463,7 @@ def probe_zip(path: Path, dataset_name: str = "") -> dict[str, Any]:
             except Exception as exc:
                 entry["error"] = str(exc)
             entry["suggested_label"] = _suggest_label(name)
+            entry["suggested_labels"] = _suggest_labels(name)
             entry["suggested_metadata"] = _suggest_metadata(name)
             result.append(entry)
     haystack = (dataset_name + " " + path.name + " " + " ".join(item["file"] for item in result)).lower()
@@ -577,6 +613,11 @@ def build_normalized_dataset(source: Path, output: Path, mapping: dict[str, Any]
     window = max(1, int(mapping.get("window_length", 2048)))
     hop = max(1, int(mapping.get("hop_length", window)))
     sample_rate = _require_sample_rate(mapping.get("sample_rate_hz"))
+    task_type = (
+        "multilabel"
+        if str(mapping.get("task_type") or "").strip().lower() in {"multilabel", "multi_label", "multi"}
+        else "single"
+    )
     file_labels = mapping.get("file_labels") or {}
     file_groups = mapping.get("file_groups") or {}
     file_metadata = mapping.get("file_metadata") or {}
@@ -624,7 +665,12 @@ def build_normalized_dataset(source: Path, output: Path, mapping: dict[str, Any]
         output_name = f"{len(records):05d}_{stem}.npy"
         np.save(signals / output_name, matrix.astype(np.float32, copy=False))
         metadata = file_metadata.get(relative, {})
-        default_label = file_labels.get(relative) or metadata.get("label") or mapping.get("default_label") or _suggest_label(relative) or stem
+        explicit_label = file_labels.get(relative) or metadata.get("label") or mapping.get("default_label")
+        default_label = explicit_label or _suggest_label(relative) or stem
+        if task_type == "multilabel" and not explicit_label:
+            hinted = _suggest_labels(relative)
+            if hinted:
+                default_label = combination_text(hinted)
         for rule in label_rules:
             if re.search(str(rule.get("pattern", "")), relative, flags=re.IGNORECASE):
                 default_label = rule.get("label") or default_label
@@ -637,12 +683,36 @@ def build_normalized_dataset(source: Path, output: Path, mapping: dict[str, Any]
             match = re.search(str(group_regex), relative, flags=re.IGNORECASE)
             if match:
                 group_id = match.groupdict().get("group") or (match.group(1) if match.groups() else match.group(0))
+        parsed_cache: dict[str, tuple[str, ...]] = {}
+
+        def parse_cell(text: str) -> tuple[str, ...]:
+            if text not in parsed_cache:
+                try:
+                    parsed_cache[text] = parse_labels(text)
+                except LabelFormatError as exc:
+                    raise ValueError(f"文件 {relative} 的标签“{text}”无效：{exc}") from exc
+            return parsed_cache[text]
+
         for start in range(0, matrix.shape[0] - window + 1, hop):
             label = default_label
             if labels:
                 values = labels[start:start + window]
                 label = Counter(values).most_common(1)[0][0] if values else default_label
-            records.append({"file": output_name, "cls": str(label), "cls_cn": str(label), "start": start, "length": window, "group_id": str(group_id), "sample_rate_hz": sample_rate, **{f"meta_{key}": str(value) for key, value in metadata.items() if key not in {"label", "group"}}})
+            if task_type == "multilabel":
+                tokens = parse_cell(str(label))
+                records.append({
+                    "file": output_name,
+                    "cls": combination_text(tokens),
+                    "cls_cn": combination_display(tokens),
+                    "labels": encode_labels(tokens),
+                    "start": start,
+                    "length": window,
+                    "group_id": str(group_id),
+                    "sample_rate_hz": sample_rate,
+                    **{f"meta_{key}": str(value) for key, value in metadata.items() if key not in {"label", "group"}},
+                })
+            else:
+                records.append({"file": output_name, "cls": str(label), "cls_cn": str(label), "start": start, "length": window, "group_id": str(group_id), "sample_rate_hz": sample_rate, **{f"meta_{key}": str(value) for key, value in metadata.items() if key not in {"label", "group"}}})
     if not records:
         raise ValueError("没有生成有效窗口，请检查通道映射、窗口长度和文件内容")
     with (output / "segments.csv").open("w", encoding="utf-8", newline="") as handle:
@@ -660,4 +730,36 @@ def build_normalized_dataset(source: Path, output: Path, mapping: dict[str, Any]
             "unit": configured.get("unit") or "",
         })
     recorded_duration = sum(shape["shape"][0] for shape in source_shapes) / sample_rate
-    return {"format": "gearsense_normalized_v2", "sample_rate_hz": sample_rate, "duration_s": round(recorded_duration, 1), "window": window, "hop_length": hop, "channel_count": len(channel_descriptions), "channels": channel_descriptions, "source_shapes": source_shapes, "segment_count": len(records), "file_count": len({record["file"] for record in records}), "group_count": len({record["group_id"] for record in records}), "classes": [{"id": label, "name": label, "segments": sum(record["cls"] == label for record in records)} for label in sorted({record["cls"] for record in records})], "validation": {"status": "validated", "errors": []}}
+    class_names = {record["cls"]: record["cls_cn"] for record in records}
+    overview = {
+        "format": "gearsense_normalized_v2",
+        "task_type": task_type,
+        "sample_rate_hz": sample_rate,
+        "duration_s": round(recorded_duration, 1),
+        "window": window,
+        "hop_length": hop,
+        "channel_count": len(channel_descriptions),
+        "channels": channel_descriptions,
+        "source_shapes": source_shapes,
+        "segment_count": len(records),
+        "file_count": len({record["file"] for record in records}),
+        "group_count": len({record["group_id"] for record in records}),
+        "classes": [
+            {"id": label, "name": class_names.get(label, label), "segments": sum(record["cls"] == label for record in records)}
+            for label in sorted(class_names)
+        ],
+        "validation": {"status": "validated", "errors": []},
+    }
+    if task_type == "multilabel":
+        label_sets: dict[str, dict[str, Any]] = {}
+        atomic: dict[str, dict[str, Any]] = {}
+        for record in records:
+            entry = label_sets.setdefault(record["cls"], {"id": record["cls"], "name": record["cls_cn"], "segments": 0})
+            entry["segments"] = int(entry["segments"]) + 1
+            for token in parse_labels(record["labels"]):
+                item = atomic.setdefault(token, {"id": token, "name": combination_display([token]), "segments": 0})
+                item["segments"] = int(item["segments"]) + 1
+        overview["label_sets"] = [label_sets[key] for key in sorted(label_sets)]
+        overview["atomic_labels"] = [atomic[key] for key in sorted(atomic)]
+        overview["label_count"] = len(atomic)
+    return overview

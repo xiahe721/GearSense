@@ -107,6 +107,7 @@ function jobStageLabel(job: Pick<Job, "status" | "stage">) {
 const featureFamilyLabels: Record<string, string> = {
   compact: "A6 实验选择特征",
   rich: "完整手工特征",
+  compound: "复合故障特征 (MCC5 v2)",
   wavelet: "小波 CWT",
 };
 
@@ -130,6 +131,34 @@ function ThemeIcon({ theme }: { theme: ThemePreference }) {
   );
 }
 
+function MduiSelect({
+  value,
+  onChange,
+  children,
+  ...rest
+}: {
+  value?: string;
+  onChange?: (event: any) => void;
+  children: ReactNode;
+  [key: string]: any;
+}) {
+  const ref = useRef<any>(null);
+  useEffect(() => {
+    const element = ref.current;
+    if (element && value !== undefined && element.value !== value) {
+      element.value = value;
+    }
+  }, [value]);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    // React 18 does not forward custom-element events, so listen directly.
+    const handler = () => onChange?.({ target: element, currentTarget: element });
+    element.addEventListener("change", handler);
+    return () => element.removeEventListener("change", handler);
+  }, [onChange]);
+  return createElement("mdui-select", { ...rest, ref, value }, children);
+}
 function Panel({
   title,
   children,
@@ -886,6 +915,7 @@ function DatasetImportWizard({ user, onBack, onComplete, onDirtyChange }: { user
     default_label: "",
   });
   const [advancedMapping, setAdvancedMapping] = useState("");
+  const [taskType, setTaskType] = useState<"single" | "multilabel">("single");
   const [message, setMessage] = useState("");
   const [step, setStep] = useState(1);
   const [processedPreview, setProcessedPreview] = useState<DatasetPreview | null>(null);
@@ -908,6 +938,27 @@ function DatasetImportWizard({ user, onBack, onComplete, onDirtyChange }: { user
   const visibleFiles = allFiles.filter((item) => item.file.toLowerCase().includes(fileSearch.toLowerCase()));
   function updateMapping(key: string, value: any) {
     setMapping((current) => ({ ...current, [key]: value }));
+  }
+  function changeTaskType(value: "single" | "multilabel") {
+    setTaskType(value);
+    updateMapping("task_type", value);
+    setFileMetadata((current) =>
+      Object.fromEntries(
+        allFiles.map((item) => {
+          const currentLabel = current[item.file]?.label ?? "";
+          const singleSuggestion = item.suggested_label || "";
+          const multiSuggestion = (item.suggested_labels ?? []).join("＋");
+          const keepManual =
+            currentLabel && currentLabel !== singleSuggestion && currentLabel !== multiSuggestion;
+          const label = keepManual
+            ? currentLabel
+            : value === "multilabel"
+              ? multiSuggestion || singleSuggestion
+              : singleSuggestion;
+          return [item.file, { ...current[item.file], label }];
+        }),
+      ),
+    );
   }
   async function uploadAndProbe() {
     if (!file) throw new Error("请选择 ZIP、CSV、TXT、MATLAB .m 或 NPY 文件");
@@ -936,7 +987,7 @@ function DatasetImportWizard({ user, onBack, onComplete, onDirtyChange }: { user
   }
   function configuredMapping() {
     const currentFiles = selectedFiles.length ? selectedFiles : allFiles.map((item) => item.file);
-    let result: Record<string, any> = { ...mapping, files: currentFiles, file_metadata: fileMetadata, channel_metadata: channelMetadata };
+    let result: Record<string, any> = { ...mapping, task_type: taskType, files: currentFiles, file_metadata: fileMetadata, channel_metadata: channelMetadata };
     if (advancedMapping.trim()) {
       try { result = { ...result, ...JSON.parse(advancedMapping) }; }
       catch { throw new Error("高级映射 JSON 格式不正确"); }
@@ -1002,6 +1053,7 @@ function DatasetImportWizard({ user, onBack, onComplete, onDirtyChange }: { user
       setFileMetadata({});
       setChannelMetadata({});
       setMapping({ channel_columns: [], label_column: "", sample_rate_hz: 25600, window_length: 2048, hop_length: 1024, default_label: "" });
+      setTaskType("single");
       setAdvancedMapping("");
       setProcessedPreview(null);
       setStep(1);
@@ -1118,7 +1170,7 @@ function DatasetImportWizard({ user, onBack, onComplete, onDirtyChange }: { user
                   <label>参与导入的文件
                     <div className="mapper-toolbar"><input value={fileSearch} onChange={(event) => setFileSearch(event.target.value)} placeholder="按文件名或目录筛选" /><span><button type="button" className="text-action" onClick={() => setSelectedFiles((current) => [...new Set([...current, ...visibleFiles.filter((item) => !item.error).map((item) => item.file)])])}>全选筛选结果</button><button type="button" className="text-action" onClick={() => setSelectedFiles((current) => current.filter((value) => !visibleFiles.some((item) => item.file === value)))}>取消筛选结果</button></span></div>
                     <div className="check-grid">
-                      {visibleFiles.map((item) => <label className="check-item" key={item.file}><input type="checkbox" checked={selectedFiles.includes(item.file)} disabled={Boolean(item.error)} onChange={(event) => setSelectedFiles((current) => event.target.checked ? [...current, item.file] : current.filter((value) => value !== item.file))} />{item.file}{item.suggested_label ? ` · ${item.suggested_label}` : ""}{item.error ? `（${item.error}）` : ""}</label>)}
+                      {visibleFiles.map((item) => <label className="check-item" key={item.file}><input type="checkbox" checked={selectedFiles.includes(item.file)} disabled={Boolean(item.error)} onChange={(event) => setSelectedFiles((current) => event.target.checked ? [...current, item.file] : current.filter((value) => value !== item.file))} />{item.file}{taskType === "multilabel" ? (item.suggested_labels?.length ? ` · ${item.suggested_labels.join("＋")}` : "") : item.suggested_label ? ` · ${item.suggested_label}` : ""}{item.error ? `（${item.error}）` : ""}</label>)}
                     </div>
                   </label>
                   <label>预览文件<select value={activeProbeFile?.file ?? ""} onChange={(event) => setPreviewFile(event.target.value)}>{allFiles.map((item) => <option value={item.file} key={item.file}>{item.file}</option>)}</select></label>
@@ -1126,6 +1178,8 @@ function DatasetImportWizard({ user, onBack, onComplete, onDirtyChange }: { user
                     <select multiple value={mapping.channel_columns ?? []} onChange={(event) => updateMapping("channel_columns", Array.from(event.target.selectedOptions, (option) => option.value))}>{availableColumns.map((column) => <option value={column} key={column}>{column}</option>)}</select>
                   </label>
                   <details className="archive-tree"><summary>通道语义、单位和角色</summary><div className="table-scroll file-metadata"><table><thead><tr><th>源列</th><th>显示名称</th><th>角色</th><th>单位</th></tr></thead><tbody>{(mapping.channel_columns ?? []).map((column: string) => <tr key={column}><td>{column}</td><td><input value={channelMetadata[column]?.name ?? column} onChange={(event) => setChannelMetadata((current) => ({ ...current, [column]: { ...current[column], name: event.target.value } }))} /></td><td><select value={channelMetadata[column]?.role ?? "signal"} onChange={(event) => setChannelMetadata((current) => ({ ...current, [column]: { ...current[column], role: event.target.value } }))}><option value="vibration">振动</option><option value="speed">转速 / 键相信号</option><option value="torque">扭矩</option><option value="current">电流</option><option value="temperature">温度</option><option value="signal">其他信号</option></select></td><td><input value={channelMetadata[column]?.unit ?? ""} onChange={(event) => setChannelMetadata((current) => ({ ...current, [column]: { ...current[column], unit: event.target.value } }))} placeholder="g、m/s²、Nm" /></td></tr>)}</tbody></table></div></details>
+                  <label>标签识别方式<select value={taskType} onChange={(event) => changeTaskType(event.target.value as "single" | "multilabel")}><option value="single">单标签（每个窗口一个类别，原有路线）</option><option value="multilabel">多标签复合故障（同一窗口可包含多个故障）</option></select></label>
+                  {taskType === "multilabel" && <Notice>复合故障路线按文件名或“人工标签”列读取故障集合：多个故障用 ＋ 分隔，例如 teeth_break＋bearing_inner；正常文件填“正常”。每个故障都需要同时有出现和不出现的训练样本，能否识别复合故障还取决于数据是否真正覆盖这些状态。</Notice>}
                   <label>标签列<select value={mapping.label_column ?? ""} onChange={(event) => updateMapping("label_column", event.target.value)}><option value="">无，使用文件名/默认标签</option>{(activeProbeFile?.columns ?? []).map((column) => <option value={column} key={column}>{column}</option>)}</select></label>
                   <div className="param-row"><label>文本分隔符<select value={mapping.delimiter ?? "auto"} onChange={(event) => updateMapping("delimiter", event.target.value === "auto" ? undefined : event.target.value)}><option value="auto">自动探测</option><option value=",">逗号</option><option value=";">分号</option><option value="\t">Tab</option><option value="whitespace">空白</option></select></label><label className="check-item"><input type="checkbox" checked={mapping.has_header !== false} onChange={(event) => updateMapping("has_header", event.target.checked)} />首行是列名</label></div>
                   <label>矩阵方向<select value={mapping.orientation ?? "samples_by_channels"} onChange={(event) => updateMapping("orientation", event.target.value)}><option value="samples_by_channels">每行一个采样点</option><option value="channels_by_samples">每行一个通道</option></select></label>
@@ -1133,7 +1187,7 @@ function DatasetImportWizard({ user, onBack, onComplete, onDirtyChange }: { user
                   <mdui-text-field label="没有标签时的默认类别" variant="outlined" value={mapping.default_label ?? ""} onInput={(event) => updateMapping("default_label", (event.target as HTMLInputElement).value)} placeholder="留空则使用文件名" />
                   <label>高级映射 JSON（可选）<textarea rows={7} value={advancedMapping} onChange={(event) => setAdvancedMapping(event.target.value)} placeholder={'例如：{\n  "file_labels": {"run_01.csv": "normal"},\n  "group_id": "machine_01"\n}'} /></label>
                   {activeProbeFile?.preview && <div className="table-scroll"><table><thead><tr>{(activeProbeFile.columns ?? []).map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{activeProbeFile.preview.map((row, index) => <tr key={index}>{row.map((cell, cellIndex) => <td key={cellIndex}>{cell}</td>)}</tr>)}</tbody></table></div>}
-                  <details className="archive-tree"><summary>按文件编辑类别、试验分组及工况 metadata（{selectedFiles.length} 个已选）</summary><div className="table-scroll file-metadata"><table><thead><tr><th>文件</th><th>自动标签</th><th>人工标签</th><th>分组 / 试验 ID</th><th>工况</th><th>严重程度</th><th>转速 RPM</th><th>负载 Nm</th></tr></thead><tbody>{allFiles.filter((item) => selectedFiles.includes(item.file)).map((item) => <tr key={item.file}><td>{item.file}</td>{(["label", "group", "condition", "severity", "speed_rpm", "load_nm"] as const).map((field) => <td key={field}><input aria-label={`${item.file} ${field}`} value={fileMetadata[item.file]?.[field] ?? ""} onChange={(event) => setFileMetadata((current) => ({ ...current, [item.file]: { ...current[item.file], [field]: event.target.value } }))} placeholder={field === "label" ? item.suggested_label || "文件名" : field === "group" ? "同一设备或试验分同组" : "手动标注"} /></td>)}</tr>)}</tbody></table></div></details>
+                  <details className="archive-tree"><summary>按文件编辑类别、试验分组及工况 metadata（{selectedFiles.length} 个已选）</summary><div className="table-scroll file-metadata"><table><thead><tr><th>文件</th><th>自动标签</th><th>人工标签</th><th>分组 / 试验 ID</th><th>工况</th><th>严重程度</th><th>转速 RPM</th><th>负载 Nm</th></tr></thead><tbody>{allFiles.filter((item) => selectedFiles.includes(item.file)).map((item) => <tr key={item.file}><td>{item.file}</td>{(["label", "group", "condition", "severity", "speed_rpm", "load_nm"] as const).map((field) => <td key={field}><input aria-label={`${item.file} ${field}`} value={fileMetadata[item.file]?.[field] ?? ""} onChange={(event) => setFileMetadata((current) => ({ ...current, [item.file]: { ...current[item.file], [field]: event.target.value } }))} placeholder={field === "label" ? (taskType === "multilabel" ? item.suggested_labels?.join("＋") || "例如 teeth_break＋bearing_inner" : item.suggested_label || "文件名") : field === "group" ? "同一设备或试验分同组" : "手动标注"} /></td>)}</tr>)}</tbody></table></div></details>
                   <mdui-button type="button" variant="tonal" onClick={() => void (async () => { try { await makePreview(); } catch (err) { setMessage(err instanceof Error ? err.message : "预览失败"); } })()}>{createElement("mdui-icon-play-arrow", { slot: "icon" })}生成处理预览</mdui-button>
                 </div>
               )}
@@ -1305,6 +1359,14 @@ function DatasetDetail({ dataset, canTrain, onTrain }: { dataset: Dataset; canTr
           <div>
             <b>分组数</b>
             <span>{overview.group_count ?? "未提供"}</span>
+          </div>
+          <div>
+            <b>训练任务类型</b>
+            <span>
+              {overview.task_type === "multilabel"
+                ? `复合故障多标签 · ${overview.atomic_labels?.length ?? 0} 个故障`
+                : "单故障分类"}
+            </span>
           </div>
         </div>
         {canTrain && <div className="dataset-actions"><span className="muted">当前类别、工作条件和元数据筛选将带入训练配置。</span><mdui-button variant="filled" onClick={() => onTrain({ classes: classFilters, groups: groupFilters, metadata: activeMetadataFilters })}>{createElement("mdui-icon-auto-awesome", { slot: "icon" })}使用此组合配置训练</mdui-button></div>}
@@ -1486,6 +1548,9 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
   const [epochs, setEpochs] = useState(8);
   const [sampleLimit, setSampleLimit] = useState(1200);
   const [batchSize, setBatchSize] = useState(64);
+  const [taskType, setTaskType] = useState<"single" | "multilabel">("single");
+  const [multiModel, setMultiModel] = useState("random_forest");
+  const [tuneThresholds, setTuneThresholds] = useState(true);
   const [message, setMessage] = useState("");
   const selectedDataset = datasets.data?.find((item) => item.id === dataset);
   const featureOptions = useQuery({
@@ -1500,6 +1565,7 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
   const featureModeOptions: FeatureOption[] = featureOptionsData?.options ?? [
     { id: "compact", label: "A6 实验选择特征", groups: [], dimension: null, available: true, reason: null },
     { id: "rich", label: "完整手工特征", groups: [], dimension: null, available: true, reason: null },
+    { id: "compound", label: "复合故障特征 (MCC5 v2)", groups: [], dimension: null, available: true, reason: null },
   ];
   const selectedOverview =
     selectedDataset?.manifest.overview ?? selectedDataset?.manifest;
@@ -1543,6 +1609,15 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
     const indices = availableChannels.map((channel: { index: number; label: string; role: string }) => channel.index);
     setChannels(indices.length ? indices : [0, 1, 2, 3, 4, 5, 6, 7]);
   }, [selectedDataset?.id]);
+  useEffect(() => {
+    if (taskType !== "multilabel" || !featureOptionsData) return;
+    const option = featureOptionsData.options.find(
+      (item) => item.id === "compound" && item.available,
+    );
+    if (!option) return;
+    setFeatureMode("compound");
+    setGroups(option.groups.map((group) => group.id));
+  }, [taskType, dataset, featureOptionsData]);
   const toggle = (
     list: string[],
     value: string,
@@ -1559,6 +1634,27 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
         ? channels.filter((item) => item !== value)
         : [...channels, value],
     );
+  function changeTaskType(value: "single" | "multilabel") {
+    setTaskType(value);
+    if (value === "multilabel") {
+      setSplitStrategy("file_disjoint");
+      setFeatureMode("compound");
+      const option = featureOptionsData?.options.find((item) => item.id === "compound");
+      setGroups(option?.groups.map((group) => group.id) ?? ["time", "spectrum", "envelope"]);
+    } else {
+      setSplitStrategy("file_temporal");
+      const readable =
+        featureOptionsData?.options.find((item) => item.id === "compact" && item.available) ??
+        featureOptionsData?.options.find((item) => item.available && item.id !== "compound");
+      setFeatureMode(readable?.id ?? "compact");
+      setGroups(
+        readable?.groups.map((group) => group.id) ??
+          (readable?.id === "rich" ? ["time", "frequency", "envelope"] : ["channel_std", "impulse", "spectrum"]),
+      );
+    }
+  }
+  const effectiveModel = taskType === "multilabel" ? multiModel : model;
+  const effectiveFeatureMode = taskType === "multilabel" ? "compound" : featureMode;
   async function submit() {
     if (!dataset) return setMessage("请选择数据集版本");
     try {
@@ -1571,12 +1667,15 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
             class_filter: selectedClasses,
             group_filter: selectedDataGroups,
             metadata_filter: selectedMetadata,
-            model_id: model,
-            feature_mode: featureMode,
+            model_id: effectiveModel,
+            feature_mode: effectiveFeatureMode,
             feature_groups: groups,
             channels,
             preprocessing,
             split_strategy: splitStrategy,
+            task_type: taskType,
+            multi_model: multiModel,
+            tune_thresholds: tuneThresholds,
             epochs,
             sample_limit: sampleLimit,
             batch_size: batchSize,
@@ -1592,12 +1691,15 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
           class_filter: selectedClasses,
           group_filter: selectedDataGroups,
           metadata_filter: selectedMetadata,
-          model_id: model,
-          feature_mode: featureMode,
+          model_id: effectiveModel,
+          feature_mode: effectiveFeatureMode,
           feature_groups: groups,
           channels,
           preprocessing,
           split_strategy: splitStrategy,
+          task_type: taskType,
+          multi_model: multiModel,
+          tune_thresholds: tuneThresholds,
           epochs,
           sample_limit: sampleLimit,
           batch_size: batchSize,
@@ -1655,6 +1757,22 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
                 ))}
                 </select>
               </label>
+              <MduiSelect
+                label="训练任务类型"
+                variant="outlined"
+                value={taskType}
+                onChange={(e) =>
+                  changeTaskType((e.target as HTMLInputElement).value as "single" | "multilabel")
+                }
+              >
+                <mdui-menu-item value="single">单故障分类（原有路线）</mdui-menu-item>
+                <mdui-menu-item value="multilabel">复合故障多标签（MCC5 路线）</mdui-menu-item>
+              </MduiSelect>
+              {taskType === "multilabel" && (
+                <Notice>
+                  一个窗口可以同时属于多个故障。默认使用复合故障特征、按标签组合留出整份来源文件，并在验证集上为每个故障选择阈值；原有单故障模型和评估界面不受影响。
+                </Notice>
+              )}
               {selectedDataset && (
                 <div className="dataset-summary">
                   <b>{selectedDataset.name}</b>
@@ -1674,7 +1792,7 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
           )}
           {step === 2 && (
             <>
-              <mdui-select
+              <MduiSelect
                 label="预处理"
                 variant="outlined"
                 value={preprocessing}
@@ -1689,8 +1807,8 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
                 <mdui-menu-item value="detrend_zscore">
                   去趋势 + Z-score
                 </mdui-menu-item>
-              </mdui-select>
-              <mdui-select
+              </MduiSelect>
+              <MduiSelect
                 label="切分策略"
                 variant="outlined"
                 value={splitStrategy}
@@ -1698,18 +1816,45 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
                   setSplitStrategy((e.target as HTMLInputElement).value)
                 }
               >
-                <mdui-menu-item value="file_temporal">
-                  文件内时间切分（60/10/30）
-                </mdui-menu-item>
-                <mdui-menu-item value="random_grouped">
-                  按文件分组随机切分
-                </mdui-menu-item>
-              </mdui-select>
+                {taskType === "multilabel" ? (
+                  <>
+                    <mdui-menu-item value="file_disjoint">
+                      按标签组合留出整份文件（推荐）
+                    </mdui-menu-item>
+                    <mdui-menu-item value="file_temporal">
+                      文件内时间切分（60/10/15/15）
+                    </mdui-menu-item>
+                  </>
+                ) : (
+                  <>
+                    <mdui-menu-item value="file_temporal">
+                      文件内时间切分（60/10/30）
+                    </mdui-menu-item>
+                    <mdui-menu-item value="random_grouped">
+                      按文件分组随机切分
+                    </mdui-menu-item>
+                  </>
+                )}
+              </MduiSelect>
+              {taskType === "multilabel" && (
+                <>
+                  <Notice>
+                    整份文件留出需要每个标签组合至少有 3 份不同来源文件；不足时该组合自动改为文件内时间切分。验证集只用于选择逐标签阈值，测试集不参与选择。
+                  </Notice>
+                  <mdui-checkbox
+                    className="check-item"
+                    checked={tuneThresholds}
+                    onChange={() => setTuneThresholds((current) => !current)}
+                  >
+                    在验证集上自动选择每个故障的判定阈值（否则统一 0.50）
+                  </mdui-checkbox>
+                </>
+              )}
             </>
           )}
           {step === 3 && (
             <>
-              <mdui-select
+              <MduiSelect
                 label="特征路线"
                 variant="outlined"
                 value={featureMode}
@@ -1738,7 +1883,7 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
                     {option.available ? "" : " · 当前数据集不可用"}
                   </mdui-menu-item>
                 ))}
-              </mdui-select>
+              </MduiSelect>
               {activeFeatureOption && !activeFeatureOption.available && (
                 <Notice tone="error">
                   {activeFeatureOption.reason ?? "当前数据集不支持该特征路线"}
@@ -1806,56 +1951,79 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
                 onInput={(e) => setName((e.target as HTMLInputElement).value)}
                 required
               />
-              <mdui-select
-                label="模型"
-                variant="outlined"
-                value={model}
-                onChange={(e) => setModel((e.target as HTMLInputElement).value)}
-              >
-                <mdui-menu-item value="random_forest">随机森林</mdui-menu-item>
-                <mdui-menu-item value="svm_rbf">SVM (RBF)</mdui-menu-item>
-                <mdui-menu-item value="logistic">逻辑回归</mdui-menu-item>
-                <mdui-menu-item value="knn">KNN</mdui-menu-item>
-                <mdui-menu-item value="histgb">梯度提升</mdui-menu-item>
-                <mdui-menu-item value="cnn_wavelet">
-                  小波 CWT + CNN
-                </mdui-menu-item>
-              </mdui-select>
-              <div className="param-row">
-                <mdui-text-field
-                  label="Epochs"
+              {taskType === "multilabel" ? (
+                <>
+                  <MduiSelect
+                    label="多标签模型"
+                    variant="outlined"
+                    value={multiModel}
+                    onChange={(e) => setMultiModel((e.target as HTMLInputElement).value)}
+                  >
+                    <mdui-menu-item value="random_forest">随机森林（逐故障二分类）</mdui-menu-item>
+                    <mdui-menu-item value="extra_trees">极端随机树</mdui-menu-item>
+                    <mdui-menu-item value="svm">SVM (RBF)</mdui-menu-item>
+                    <mdui-menu-item value="auto">
+                      自动优化（通道 + 模型 + 阈值）
+                    </mdui-menu-item>
+                  </MduiSelect>
+                  <Notice>
+                    自动优化会在验证集上比较全部通道、振动通道、齿轮箱通道和马达通道，以及随机森林、极端随机树、SVM 与三模型平均融合；测试集只用于最终评估。
+                  </Notice>
+                </>
+              ) : (
+                <MduiSelect
+                  label="模型"
                   variant="outlined"
-                  type="number"
-                  min={1}
-                  max={100}
-                  value={String(epochs)}
-                  onInput={(e) =>
-                    setEpochs(Number((e.target as HTMLInputElement).value))
-                  }
-                />
-                <mdui-text-field
-                  label="样本上限"
-                  variant="outlined"
-                  type="number"
-                  min={200}
-                  max={6000}
-                  value={String(sampleLimit)}
-                  onInput={(e) =>
-                    setSampleLimit(Number((e.target as HTMLInputElement).value))
-                  }
-                />
-              </div>
-              <mdui-text-field
-                label="Batch size"
-                variant="outlined"
-                type="number"
-                min={8}
-                max={256}
-                value={String(batchSize)}
-                onInput={(e) =>
-                  setBatchSize(Number((e.target as HTMLInputElement).value))
-                }
-              />
+                  value={model}
+                  onChange={(e) => setModel((e.target as HTMLInputElement).value)}
+                >
+                  <mdui-menu-item value="random_forest">随机森林</mdui-menu-item>
+                  <mdui-menu-item value="svm_rbf">SVM (RBF)</mdui-menu-item>
+                  <mdui-menu-item value="logistic">逻辑回归</mdui-menu-item>
+                  <mdui-menu-item value="knn">KNN</mdui-menu-item>
+                  <mdui-menu-item value="histgb">梯度提升</mdui-menu-item>
+                  <mdui-menu-item value="cnn_wavelet">
+                    小波 CWT + CNN
+                  </mdui-menu-item>
+                </MduiSelect>
+              )}
+              {taskType === "single" && (
+                <div className="param-row">
+                  <mdui-text-field
+                    label="Epochs"
+                    variant="outlined"
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={String(epochs)}
+                    onInput={(e) =>
+                      setEpochs(Number((e.target as HTMLInputElement).value))
+                    }
+                  />
+                  <mdui-text-field
+                    label="样本上限"
+                    variant="outlined"
+                    type="number"
+                    min={200}
+                    max={6000}
+                    value={String(sampleLimit)}
+                    onInput={(e) =>
+                      setSampleLimit(Number((e.target as HTMLInputElement).value))
+                    }
+                  />
+                  <mdui-text-field
+                    label="Batch size"
+                    variant="outlined"
+                    type="number"
+                    min={8}
+                    max={256}
+                    value={String(batchSize)}
+                    onInput={(e) =>
+                      setBatchSize(Number((e.target as HTMLInputElement).value))
+                    }
+                  />
+                </div>
+              )}
             </>
           )}
           {step === 5 && (
@@ -1871,17 +2039,34 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
                 <span>
                   预处理：{preprocessing} · 切分：{splitStrategy}
                 </span>
-                <span>模型：{model}</span>
                 <span>
-                  特征：{activeFeatureOption?.label ?? featureMode} ·{" "}
+                  任务类型：
+                  {taskType === "multilabel" ? "复合故障多标签（MCC5 路线）" : "单故障分类"}
+                </span>
+                <span>
+                  模型：
+                  {taskType === "multilabel"
+                    ? multiModel === "auto"
+                      ? "自动优化（通道 + 模型 + 阈值）"
+                      : multiModel === "extra_trees"
+                        ? "极端随机树"
+                        : multiModel === "svm"
+                          ? "SVM (RBF)"
+                          : "随机森林"
+                    : model}
+                </span>
+                <span>
+                  特征：{activeFeatureOption?.label ?? effectiveFeatureMode} ·{" "}
                   {groups.join("、")}
                   {activeFeatureOption?.dimension
                     ? ` · ${activeFeatureOption.dimension} 维`
                     : ""}
                 </span>
                 <span>
-                  通道：{channels.length} 个 · Epochs：{epochs} · 样本：
-                  {sampleLimit}
+                  通道：{channels.length} 个
+                  {taskType === "multilabel"
+                    ? ` · 逐标签阈值：${tuneThresholds ? "验证集自动" : "统一 0.50"}`
+                    : ` · Epochs：${epochs} · 样本：${sampleLimit}`}
                 </span>
               </div>
               <mdui-button variant="filled" onClick={submit}>
@@ -2126,6 +2311,7 @@ function Jobs({ user }: { user: User }) {
   }
   const result = detail.data?.result;
   const metrics = result?.metrics;
+  const isMultilabel = result?.task_type === "multilabel";
   const detailProgress = Math.max(0, Math.min(100, Number(detail.data?.progress) || 0));
   const resultClassNames: string[] = Array.isArray(result?.classes)
     ? result.classes.map(String)
@@ -2297,6 +2483,14 @@ function Jobs({ user }: { user: User }) {
                 </span>
               </div>
               <div>
+                <b>任务类型</b>
+                <span>
+                  {isMultilabel
+                    ? `复合故障多标签 · ${result?.labels?.length ?? 0} 个故障`
+                    : "单故障分类"}
+                </span>
+              </div>
+              <div>
                 <b>状态</b>
                 <span>{jobStatusDescription(detail.data)}</span>
               </div>
@@ -2365,9 +2559,9 @@ function Jobs({ user }: { user: User }) {
                   </>
                 )}
                 <div>
-                  <b>训练 / 测试</b>
+                  <b>训练 / 验证 / 测试</b>
                   <span>
-                    {metrics?.n_train ?? "—"} / {metrics?.n_test ?? "—"}
+                    {metrics?.n_train ?? "—"} / {isMultilabel ? metrics?.n_validation ?? "—" : "—"} / {metrics?.n_test ?? "—"}
                   </span>
                 </div>
                 <div>
@@ -2395,6 +2589,10 @@ function Jobs({ user }: { user: User }) {
           </Panel>
           {metrics && (
             <>
+              {isMultilabel ? (
+                <MultiLabelEvaluation result={result} metrics={metrics} />
+              ) : (
+                <>
               <div className="metric-grid">
                 <Metric label="Accuracy" value={metrics.accuracy} />
                 <Metric label="Macro F1" value={metrics.macro_f1} />
@@ -2439,6 +2637,8 @@ function Jobs({ user }: { user: User }) {
                   ) : <div className="job-list-state">此运行未提供分类召回率。</div>}
                 </Panel>
               </div>
+                </>
+              )}
               {result.history?.length > 0 && (
                 <Panel title="训练过程">
                   <div className="list">
@@ -2507,6 +2707,106 @@ function Metric({ label, value }: { label: string; value: number }) {
           : "—"}
       </strong>
     </div>
+  );
+}
+function percent(value: number | undefined | null) {
+  return typeof value === "number" && Number.isFinite(value)
+    ? `${(value * 100).toFixed(1)}%`
+    : "—";
+}
+function MultiLabelEvaluation({
+  result,
+  metrics,
+}: {
+  result: Record<string, any>;
+  metrics: Record<string, any>;
+}) {
+  const labels: any[] = Array.isArray(metrics.per_label) ? metrics.per_label : [];
+  const candidates: any[] = Array.isArray(result.candidate_models)
+    ? [...result.candidate_models].sort(
+        (a, b) => Number(b.validation_macro_f1) - Number(a.validation_macro_f1),
+      )
+    : [];
+  return (
+    <>
+      <div className="metric-grid">
+        <Metric label="标签完全匹配" value={metrics.exact_match} />
+        <Metric label="Macro F1" value={metrics.macro_f1} />
+        <Metric label="Micro F1" value={metrics.micro_f1} />
+        <Metric label="Hamming Loss" value={metrics.hamming_loss} />
+        <Metric label="验证集 Macro F1" value={metrics.validation_macro_f1} />
+        <Metric label="默认阈值 Macro F1" value={metrics.default_macro_f1} />
+      </div>
+      <Panel title="各故障标签（测试集）">
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>故障</th>
+                <th>阈值</th>
+                <th>精确率</th>
+                <th>召回率</th>
+                <th>F1</th>
+                <th>实际正例</th>
+                <th>预测正例</th>
+                <th>TP</th>
+                <th>FP</th>
+                <th>FN</th>
+                <th>TN</th>
+              </tr>
+            </thead>
+            <tbody>
+              {labels.map((item) => (
+                <tr key={item.label}>
+                  <td>{item.name ?? item.label}</td>
+                  <td>{Number(item.threshold).toFixed(2)}</td>
+                  <td>{percent(item.precision)}</td>
+                  <td>{percent(item.recall)}</td>
+                  <td>{percent(item.f1)}</td>
+                  <td>{item.support}</td>
+                  <td>{item.predicted}</td>
+                  <td>{item.tp}</td>
+                  <td>{item.fp}</td>
+                  <td>{item.fn}</td>
+                  <td>{item.tn}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Panel>
+      {result.model_id === "auto" && candidates.length > 0 && (
+        <Panel title="自动优化候选（按验证集 Macro F1 排序）">
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>通道方案</th>
+                  <th>模型</th>
+                  <th>默认阈值验证 F1</th>
+                  <th>逐标签阈值验证 F1</th>
+                </tr>
+              </thead>
+              <tbody>
+                {candidates.map((item, index) => (
+                  <tr key={`${item.channel_set}-${item.model}-${index}`}>
+                    <td>{item.channel_set}</td>
+                    <td>{item.model_name ?? item.model}</td>
+                    <td>{percent(item.validation_macro_f1_default)}</td>
+                    <td>{percent(item.validation_macro_f1)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      )}
+      <Notice>
+        评估协议：{result.split ?? "—"}。逐标签阈值只在验证集选择，测试集不参与选择；窗口级标签
+        {result.labels?.length ? `（${result.labels.length} 个故障）` : ""}仍需用未参与训练的独立采集文件复核，
+        不能把同一来源文件的分时结果当作独立设备准确率。
+      </Notice>
+    </>
   );
 }
 function ConfusionMatrix({
@@ -2647,25 +2947,24 @@ function Predict() {
   const [model, setModel] = useState("");
   const [input, setInput] = useState("");
   const [result, setResult] = useState("");
+  const [parsed, setParsed] = useState<Record<string, any> | null>(null);
   const selectedModel = models.data?.find((item) => item.id === model);
   const featureSpec = selectedModel?.metadata?.feature_spec;
+  const isMultilabelModel = selectedModel?.metadata?.task_type === "multilabel";
   async function submit(e: FormEvent) {
     e.preventDefault();
     try {
-      setResult(
-        JSON.stringify(
-          await request("/api/v1/predictions", {
-            method: "POST",
-            body: JSON.stringify({
-              model_id: model,
-              values: JSON.parse(input),
-            }),
-          }),
-          null,
-          2,
-        ),
-      );
+      const response = await request<Record<string, any>>("/api/v1/predictions", {
+        method: "POST",
+        body: JSON.stringify({
+          model_id: model,
+          values: JSON.parse(input),
+        }),
+      });
+      setParsed(response);
+      setResult(JSON.stringify(response, null, 2));
     } catch (err) {
+      setParsed(null);
       setResult(err instanceof Error ? err.message : "推理失败");
     }
   }
@@ -2679,7 +2978,7 @@ function Predict() {
       <div className="grid">
         <Panel title="输入信号">
           <form className="form" onSubmit={submit}>
-            <mdui-select
+            <MduiSelect
               label="模型"
               variant="outlined"
               value={model}
@@ -2690,9 +2989,10 @@ function Predict() {
               {models.data?.map((item) => (
                 <mdui-menu-item value={item.id} key={item.id}>
                   {item.name} v{item.version}
+                  {item.metadata?.task_type === "multilabel" ? " · 复合故障" : ""}
                 </mdui-menu-item>
               ))}
-            </mdui-select>
+            </MduiSelect>
             {featureSpec && (
               <div className="dataset-summary">
                 <span>
@@ -2708,6 +3008,12 @@ function Predict() {
                   {selectedModel?.metadata?.config?.preprocessing ??
                     "dataset_default"}
                 </span>
+                {isMultilabelModel && (
+                  <span>
+                    复合故障多标签 · {selectedModel?.metadata?.labels?.length ?? 0} 个故障 · 窗口{" "}
+                    {featureSpec.window ?? "—"} 点
+                  </span>
+                )}
               </div>
             )}
             <mdui-text-field
@@ -2716,7 +3022,11 @@ function Predict() {
               value={input}
               onInput={(e) => setInput((e.target as HTMLInputElement).value)}
               rows={10}
-              placeholder="[[0,0,0,0,0,0,0,0], ...]"
+              placeholder={
+                isMultilabelModel
+                  ? "粘贴至少一个完整窗口的连续信号矩阵，例如 2048 行 × 8 列；系统按模型窗口切分并汇总逐窗口标签。"
+                  : "[[0,0,0,0,0,0,0,0], ...]"
+              }
               required
             />
             <mdui-button variant="filled" type="submit">
@@ -2726,7 +3036,68 @@ function Predict() {
           </form>
         </Panel>
         <Panel title="预测结果">
-          <pre className="result">{result || "结果将在这里显示。"}</pre>
+          {parsed?.task_type === "multilabel" ? (
+            <div className="prediction-result">
+              <div className="dataset-summary">
+                <span>
+                  分析 {parsed.windows} 个窗口 · 使用 {parsed.rows_used?.toLocaleString?.() ?? "—"} 行 ·
+                  窗口 {parsed.window_length} 点
+                </span>
+                <span>
+                  文件检出比例阈值 {Number(parsed.window_ratio).toFixed(2)} ·
+                  至少 {(Number(parsed.window_ratio) * 100).toFixed(0)}% 的窗口命中才判为文件级检出
+                </span>
+              </div>
+              <div className="prediction-tags">
+                {parsed.detected?.some(Boolean) ? (
+                  parsed.label_names?.map((name: string, index: number) =>
+                    parsed.detected[index] ? (
+                      <span className="status completed" key={name}>{name}</span>
+                    ) : null,
+                  )
+                ) : (
+                  <Notice tone="info">没有故障达到文件级检出比例；请查看下方逐故障得分。</Notice>
+                )}
+              </div>
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr><th>故障</th><th>平均得分</th><th>逐标签阈值</th><th>窗口检出比例</th><th>文件级结果</th></tr>
+                  </thead>
+                  <tbody>
+                    {(parsed.label_names ?? []).map((name: string, index: number) => (
+                      <tr key={name}>
+                        <td>{name}</td>
+                        <td>{percent(parsed.scores?.[index])}</td>
+                        <td>{Number(parsed.thresholds?.[index] ?? 0.5).toFixed(2)}</td>
+                        <td>{percent(parsed.detection_ratio?.[index])}</td>
+                        <td>{parsed.detected?.[index] ? "检出" : "未检出"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <details>
+                <summary>逐窗口标签（最多前 200 个窗口）</summary>
+                <div className="table-scroll">
+                  <table>
+                    <thead><tr><th>窗口</th><th>标签</th></tr></thead>
+                    <tbody>
+                      {(parsed.window_labels ?? []).map((labels: string[], index: number) => (
+                        <tr key={index}><td>{index + 1}</td><td>{labels.length ? labels.join("、") : "正常"}</td></tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+              <details>
+                <summary>完整 JSON</summary>
+                <pre className="result">{result}</pre>
+              </details>
+            </div>
+          ) : (
+            <pre className="result">{result || "结果将在这里显示。"}</pre>
+          )}
         </Panel>
       </div>
     </section>
@@ -2840,7 +3211,7 @@ function Admin() {
               required
               minlength={8}
             />
-            <mdui-select
+            <MduiSelect
               label="角色"
               variant="outlined"
               value={role}
@@ -2849,7 +3220,7 @@ function Admin() {
               <mdui-menu-item value="researcher">researcher</mdui-menu-item>
               <mdui-menu-item value="viewer">viewer</mdui-menu-item>
               <mdui-menu-item value="admin">admin</mdui-menu-item>
-            </mdui-select>
+            </MduiSelect>
             <mdui-button variant="filled" type="submit">
               {createElement("mdui-icon-add", { slot: "icon" })}
               创建账户
@@ -2870,7 +3241,7 @@ function Admin() {
                   <small>{item.is_active ? "active" : "disabled"}</small>
                 </div>
                 <div className="row-actions">
-                  <mdui-select
+                  <MduiSelect
                     className="compact role-select"
                     variant="outlined"
                     value={item.role}
@@ -2883,7 +3254,7 @@ function Admin() {
                     </mdui-menu-item>
                     <mdui-menu-item value="viewer">viewer</mdui-menu-item>
                     <mdui-menu-item value="admin">admin</mdui-menu-item>
-                  </mdui-select>
+                  </MduiSelect>
                   <mdui-button
                     variant={item.is_active ? "outlined" : "tonal"}
                     className={item.is_active ? "compact" : "status completed"}
