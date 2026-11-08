@@ -68,6 +68,10 @@ the gearbox intermediate-shaft bearing seat).
   cannot ingest 240 × 65,536 rows at once) and trained through the same UI job
   runner with automatic optimization. It reproduced the offline result exactly:
   64.95% exact match, 79.26% macro F1, 6.93% Hamming loss.
+- A single-label control on the same 240-file dataset (rich 188-d features,
+  file-temporal 60/10/30 split, RF) reached 60.5% accuracy / 59.3% macro F1 over
+  the 8 exact state classes. This is the unchanged legacy multiclass route; it
+  treats each label combination as one class and is not a multi-label score.
 - Real diagnosis with that model:
   - `teeth_break_and_bearing_inner_M_speed_circulation_10Nm-1000rpm.csv`
     window: bearing inner 97.2%, teeth break 92.5%, bearing outer 3.0% → detected
