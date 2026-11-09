@@ -33,7 +33,7 @@ Select **训练任务类型 → 复合故障多标签（MCC5 路线）** in the 
 
 A registered multi-label model stores its labels, per-fault thresholds, feature contract, and selected feature positions. The prediction request must contain at least one complete window of continuous signal (`window` rows). Longer input is cut into non-overlapping windows. The response reports each fault's mean score, threshold, window detection ratio, and file-level detection (`ratio >= window_ratio`, default 0.50), plus the labels of up to the first 200 windows. A file with several detected faults does not prove they occurred simultaneously; use the per-window list.
 
-See [MCC5 real-data evaluation](mcc5-real-evaluation.md) for a 240-file run on the public benchmark, including report-split replay and real diagnosis examples.
+See [MCC5 real-data evaluation](mcc5-real-evaluation.md) for a 240-file run on the public benchmark, including report-split replay and real diagnosis examples, and [new compound report reproduction](new-compound-reproduction.md) for the six fixed-condition HUST/mixed models.
 
 ## Compatibility and Limits
 

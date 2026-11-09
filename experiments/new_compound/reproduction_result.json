@@ -1,0 +1,796 @@
+[
+ {
+  "profile": "HUST_6204_200W",
+  "config": {
+   "window": 2048,
+   "features": "raw",
+   "model": "fusion"
+  },
+  "windows": {
+   "train": 529,
+   "validation": 105,
+   "test": 211
+  },
+  "trees": 200,
+  "validation_balanced_exact": 1.0,
+  "optimized": {
+   "windows": 211,
+   "compound_windows": 61,
+   "exact_match": 1.0,
+   "compound_exact_match": 1.0,
+   "macro_f1": 1.0,
+   "state_exact": [
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  "baseline": {
+   "windows": 211,
+   "compound_windows": 61,
+   "exact_match": 0.990521327014218,
+   "compound_exact_match": 1.0,
+   "macro_f1": 0.9970238095238096,
+   "state_exact": [
+    0.98,
+    1.0,
+    1.0,
+    0.98,
+    1.0
+   ]
+  },
+  "reported": {
+   "selection": {
+    "window": 2048,
+    "features": "raw",
+    "channels": "all",
+    "model": "fusion",
+    "validation": {
+     "exact_match": 1.0,
+     "compound_exact_match": 1.0,
+     "macro_f1": 1.0,
+     "windows": 105,
+     "compound_windows": 30,
+     "state_exact": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "label_confusion": [
+      [
+       [
+        55,
+        0
+       ],
+       [
+        0,
+        50
+       ]
+      ],
+      [
+       [
+        50,
+        0
+       ],
+       [
+        0,
+        55
+       ]
+      ],
+      [
+       [
+        100,
+        0
+       ],
+       [
+        0,
+        5
+       ]
+      ]
+     ],
+     "per_label_f1": [
+      1.0,
+      1.0,
+      1.0
+     ]
+    },
+    "validation_balanced_exact": 1.0
+   },
+   "optimized": {
+    "exact_match": 1.0,
+    "compound_exact_match": 1.0,
+    "macro_f1": 1.0,
+    "windows": 211,
+    "compound_windows": 61
+   },
+   "baseline": {
+    "exact_match": 0.985781990521327,
+    "compound_exact_match": 1.0,
+    "macro_f1": 0.9936904761904762
+   }
+  },
+  "elapsed_s": 1.7
+ },
+ {
+  "profile": "HUST_6205_200W",
+  "config": {
+   "window": 2048,
+   "features": "raw",
+   "model": "rf"
+  },
+  "windows": {
+   "train": 875,
+   "validation": 175,
+   "test": 350
+  },
+  "trees": 200,
+  "validation_balanced_exact": 1.0,
+  "optimized": {
+   "windows": 350,
+   "compound_windows": 150,
+   "exact_match": 1.0,
+   "compound_exact_match": 1.0,
+   "macro_f1": 1.0,
+   "state_exact": [
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  "baseline": {
+   "windows": 350,
+   "compound_windows": 150,
+   "exact_match": 0.9971428571428571,
+   "compound_exact_match": 0.9933333333333333,
+   "macro_f1": 0.998892580287929,
+   "state_exact": [
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    0.98
+   ]
+  },
+  "reported": {
+   "selection": {
+    "window": 2048,
+    "features": "raw",
+    "channels": "all",
+    "model": "rf",
+    "validation": {
+     "exact_match": 1.0,
+     "compound_exact_match": 1.0,
+     "macro_f1": 1.0,
+     "windows": 175,
+     "compound_windows": 75,
+     "state_exact": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "label_confusion": [
+      [
+       [
+        100,
+        0
+       ],
+       [
+        0,
+        75
+       ]
+      ],
+      [
+       [
+        100,
+        0
+       ],
+       [
+        0,
+        75
+       ]
+      ],
+      [
+       [
+        100,
+        0
+       ],
+       [
+        0,
+        75
+       ]
+      ]
+     ],
+     "per_label_f1": [
+      1.0,
+      1.0,
+      1.0
+     ]
+    },
+    "validation_balanced_exact": 1.0
+   },
+   "optimized": {
+    "exact_match": 1.0,
+    "compound_exact_match": 1.0,
+    "macro_f1": 1.0,
+    "windows": 350,
+    "compound_windows": 150
+   },
+   "baseline": {
+    "exact_match": 0.9971428571428571,
+    "compound_exact_match": 0.9933333333333333,
+    "macro_f1": 0.998892580287929
+   }
+  },
+  "elapsed_s": 1.8
+ },
+ {
+  "profile": "HUST_6206_200W",
+  "config": {
+   "window": 2048,
+   "features": "normalized",
+   "model": "rf"
+  },
+  "windows": {
+   "train": 827,
+   "validation": 165,
+   "test": 331
+  },
+  "trees": 200,
+  "validation_balanced_exact": 1.0,
+  "optimized": {
+   "windows": 331,
+   "compound_windows": 150,
+   "exact_match": 0.9848942598187311,
+   "compound_exact_match": 0.9933333333333333,
+   "macro_f1": 0.9944994499449945,
+   "state_exact": [
+    1.0,
+    0.8709677419354839,
+    1.0,
+    1.0,
+    1.0,
+    0.98,
+    1.0
+   ]
+  },
+  "baseline": {
+   "windows": 331,
+   "compound_windows": 150,
+   "exact_match": 0.9516616314199395,
+   "compound_exact_match": 0.98,
+   "macro_f1": 0.9812742409644507,
+   "state_exact": [
+    1.0,
+    0.6129032258064516,
+    1.0,
+    1.0,
+    0.98,
+    0.94,
+    1.0
+   ]
+  },
+  "reported": {
+   "selection": {
+    "window": 2048,
+    "features": "normalized",
+    "channels": "all",
+    "model": "rf",
+    "validation": {
+     "exact_match": 1.0,
+     "compound_exact_match": 1.0,
+     "macro_f1": 1.0,
+     "windows": 165,
+     "compound_windows": 75,
+     "state_exact": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "label_confusion": [
+      [
+       [
+        90,
+        0
+       ],
+       [
+        0,
+        75
+       ]
+      ],
+      [
+       [
+        90,
+        0
+       ],
+       [
+        0,
+        75
+       ]
+      ],
+      [
+       [
+        100,
+        0
+       ],
+       [
+        0,
+        65
+       ]
+      ]
+     ],
+     "per_label_f1": [
+      1.0,
+      1.0,
+      1.0
+     ]
+    },
+    "validation_balanced_exact": 1.0
+   },
+   "optimized": {
+    "exact_match": 0.9758308157099698,
+    "compound_exact_match": 0.9866666666666667,
+    "macro_f1": 0.987743425448501,
+    "windows": 331,
+    "compound_windows": 150
+   },
+   "baseline": {
+    "exact_match": 0.9577039274924471,
+    "compound_exact_match": 0.9933333333333333,
+    "macro_f1": 0.984721927358537
+   }
+  },
+  "elapsed_s": 1.7
+ },
+ {
+  "profile": "HUST_6207_200W",
+  "config": {
+   "window": 2048,
+   "features": "raw",
+   "model": "extra"
+  },
+  "windows": {
+   "train": 875,
+   "validation": 175,
+   "test": 350
+  },
+  "trees": 200,
+  "validation_balanced_exact": 1.0,
+  "optimized": {
+   "windows": 350,
+   "compound_windows": 150,
+   "exact_match": 1.0,
+   "compound_exact_match": 1.0,
+   "macro_f1": 1.0,
+   "state_exact": [
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  "baseline": {
+   "windows": 350,
+   "compound_windows": 150,
+   "exact_match": 0.9914285714285714,
+   "compound_exact_match": 0.9933333333333333,
+   "macro_f1": 0.9966776672794525,
+   "state_exact": [
+    1.0,
+    1.0,
+    0.98,
+    1.0,
+    0.98,
+    1.0,
+    0.98
+   ]
+  },
+  "reported": {
+   "selection": {
+    "window": 2048,
+    "features": "raw",
+    "channels": "all",
+    "model": "extra",
+    "validation": {
+     "exact_match": 1.0,
+     "compound_exact_match": 1.0,
+     "macro_f1": 1.0,
+     "windows": 175,
+     "compound_windows": 75,
+     "state_exact": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "label_confusion": [
+      [
+       [
+        100,
+        0
+       ],
+       [
+        0,
+        75
+       ]
+      ],
+      [
+       [
+        100,
+        0
+       ],
+       [
+        0,
+        75
+       ]
+      ],
+      [
+       [
+        100,
+        0
+       ],
+       [
+        0,
+        75
+       ]
+      ]
+     ],
+     "per_label_f1": [
+      1.0,
+      1.0,
+      1.0
+     ]
+    },
+    "validation_balanced_exact": 1.0
+   },
+   "optimized": {
+    "exact_match": 1.0,
+    "compound_exact_match": 1.0,
+    "macro_f1": 1.0,
+    "windows": 350,
+    "compound_windows": 150
+   },
+   "baseline": {
+    "exact_match": 0.9914285714285714,
+    "compound_exact_match": 0.9933333333333333,
+    "macro_f1": 0.9966776672794525
+   }
+  },
+  "elapsed_s": 1.7
+ },
+ {
+  "profile": "HUST_6208_200W",
+  "config": {
+   "window": 2048,
+   "features": "raw",
+   "model": "extra"
+  },
+  "windows": {
+   "train": 845,
+   "validation": 169,
+   "test": 338
+  },
+  "trees": 200,
+  "validation_balanced_exact": 1.0,
+  "optimized": {
+   "windows": 338,
+   "compound_windows": 150,
+   "exact_match": 0.9940828402366864,
+   "compound_exact_match": 1.0,
+   "macro_f1": 0.9953594044569053,
+   "state_exact": [
+    1.0,
+    0.9473684210526315,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  "baseline": {
+   "windows": 338,
+   "compound_windows": 150,
+   "exact_match": 0.9792899408284024,
+   "compound_exact_match": 0.9933333333333333,
+   "macro_f1": 0.9896702555954325,
+   "state_exact": [
+    1.0,
+    0.8947368421052632,
+    1.0,
+    1.0,
+    0.96,
+    1.0,
+    0.98
+   ]
+  },
+  "reported": {
+   "selection": {
+    "window": 2048,
+    "features": "raw",
+    "channels": "all",
+    "model": "extra",
+    "validation": {
+     "exact_match": 1.0,
+     "compound_exact_match": 1.0,
+     "macro_f1": 1.0,
+     "windows": 169,
+     "compound_windows": 75,
+     "state_exact": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "label_confusion": [
+      [
+       [
+        94,
+        0
+       ],
+       [
+        0,
+        75
+       ]
+      ],
+      [
+       [
+        94,
+        0
+       ],
+       [
+        0,
+        75
+       ]
+      ],
+      [
+       [
+        100,
+        0
+       ],
+       [
+        0,
+        69
+       ]
+      ]
+     ],
+     "per_label_f1": [
+      1.0,
+      1.0,
+      1.0
+     ]
+    },
+    "validation_balanced_exact": 1.0
+   },
+   "optimized": {
+    "exact_match": 0.9940828402366864,
+    "compound_exact_match": 1.0,
+    "macro_f1": 0.9953594044569053,
+    "windows": 338,
+    "compound_windows": 150
+   },
+   "baseline": {
+    "exact_match": 0.9763313609467456,
+    "compound_exact_match": 0.9933333333333333,
+    "macro_f1": 0.9884312984741225
+   }
+  },
+  "elapsed_s": 1.7
+ },
+ {
+  "profile": "Mixed_1200rpm_20Nm",
+  "config": {
+   "window": 2048,
+   "features": "raw",
+   "model": "rf"
+  },
+  "windows": {
+   "train": 1872,
+   "validation": 496,
+   "test": 736
+  },
+  "trees": 200,
+  "validation_balanced_exact": 1.0,
+  "optimized": {
+   "windows": 736,
+   "compound_windows": 322,
+   "exact_match": 1.0,
+   "compound_exact_match": 1.0,
+   "macro_f1": 1.0,
+   "state_exact": [
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  "baseline": {
+   "windows": 736,
+   "compound_windows": 322,
+   "exact_match": 0.9972826086956522,
+   "compound_exact_match": 0.9937888198757764,
+   "macro_f1": 0.9991730346370397,
+   "state_exact": [
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    0.9782608695652174,
+    1.0,
+    0.9782608695652174,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  "reported": {
+   "selection": {
+    "window": 2048,
+    "features": "raw",
+    "channels": "all",
+    "model": "rf",
+    "validation": {
+     "exact_match": 1.0,
+     "compound_exact_match": 1.0,
+     "macro_f1": 1.0,
+     "windows": 496,
+     "compound_windows": 217,
+     "state_exact": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "label_confusion": [
+      [
+       [
+        341,
+        0
+       ],
+       [
+        0,
+        155
+       ]
+      ],
+      [
+       [
+        341,
+        0
+       ],
+       [
+        0,
+        155
+       ]
+      ],
+      [
+       [
+        465,
+        0
+       ],
+       [
+        0,
+        31
+       ]
+      ],
+      [
+       [
+        465,
+        0
+       ],
+       [
+        0,
+        31
+       ]
+      ],
+      [
+       [
+        403,
+        0
+       ],
+       [
+        0,
+        93
+       ]
+      ],
+      [
+       [
+        403,
+        0
+       ],
+       [
+        0,
+        93
+       ]
+      ],
+      [
+       [
+        403,
+        0
+       ],
+       [
+        0,
+        93
+       ]
+      ]
+     ],
+     "per_label_f1": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ]
+    },
+    "validation_balanced_exact": 1.0
+   },
+   "optimized": {
+    "exact_match": 1.0,
+    "compound_exact_match": 1.0,
+    "macro_f1": 1.0,
+    "windows": 736,
+    "compound_windows": 322
+   },
+   "baseline": {
+    "exact_match": 0.9932065217391305,
+    "compound_exact_match": 0.984472049689441,
+    "macro_f1": 0.9973835688121403
+   }
+  },
+  "elapsed_s": 7.8
+ }
+]
