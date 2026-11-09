@@ -100,6 +100,47 @@ this fixed-condition mixed dataset, with a different (leakage-guarded) split.
 The fixed joint decoder remains the closer reproduction of the six report
 models.
 
+
+## Current backend / web UI route
+
+The six profiles were also registered as normalized datasets and trained through
+the normal web workflow (multiple jobs, `task_type=multilabel`, compound
+features, `auto` model, file-temporal split). No experiment-only model code was
+used for this run; the jobs are visible under "任务与评估":
+
+| Profile | Web job | Report exact | Web exact | Report compound | Web compound | Report macro | Web macro |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| HUST 6204 | `f77ee433…` | 100.00% | 98.77% | 100.00% | 100.00% | 100.00% | 99.62% |
+| HUST 6205 | `9915ee9a…` | 100.00% | 99.62% | 100.00% | 99.12% | 100.00% | 99.85% |
+| HUST 6206 | `45134d9f…` | 97.58% | 98.81% | 98.67% | 100.00% | 98.77% | 99.57% |
+| HUST 6207 | `0ea53ad6…` | 100.00% | 100.00% | 100.00% | 100.00% | 100.00% | 100.00% |
+| HUST 6208 | `9d6d5c13…` | 99.41% | 98.83% | 100.00% | 98.25% | 99.54% | 99.23% |
+| Mixed 1200 rpm | `a08e1fd0…` | 100.00% | 100.00% | 100.00% | 100.00% | 100.00% | 100.00% |
+
+This is a real web-UI run: each dataset was registered from the mounted
+normalized directory through "服务器目录登记", then trained in "训练工作流"
+and inspected in "任务与评估". The backend route uses independent per-label
+classifiers and per-label validation thresholds, not the report's joint
+known-combination decoder.
+
+Conclusions:
+
+- **Same level, not bit-identical.** Overall exact match is 98.77–100% and
+  compound-label exact match is 98.25–100%; HUST 6207 and Mixed reproduce the
+  report exactly, and 6206 is slightly better. 6204, 6205, and 6208 are
+  0.4–1.2 points lower overall because the general route allows independent
+  labels and uses a different test block.
+- The main differences are: (1) the report's test block is 80–100% of each file
+  while the web route uses 60/10/15/15 time blocks; (2) the report decodes only
+  known combinations jointly, while the web route decides each label
+  independently; (3) the web evaluation page shows per-label/aggregate metrics,
+  not the report's per-known-state table (the per-state values above were
+  computed from the same job artifacts for comparison).
+- To reproduce the report's exact table inside the product, the backend would
+  need two additional options: a dataset-defined time-block split and a
+  joint known-combination decoder. The reproduction script in this directory
+  implements both for benchmarking, but they are not product training options.
+
 ## Reproduce
 
 ```bash
