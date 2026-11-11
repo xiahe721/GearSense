@@ -21,6 +21,9 @@ from pydantic_ai.messages import (
 
 from app.assistant.agent import AssistantDeps, usage_limits
 
+#: tools whose successful result is a proposal the UI can render and apply
+PROPOSAL_TOOLS = {"propose_import_mapping", "suggest_training_plan"}
+
 
 def event(name: str, payload: dict[str, Any]) -> str:
     return f"event: {name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
@@ -70,7 +73,7 @@ async def turn(agent, deps: AssistantDeps, message: str) -> AsyncIterator[str]:
                             "error": (payload.get("error") or {}).get("message") if not ok else None,
                         },
                     )
-                    if ok and item.part.tool_name == "propose_import_mapping":
+                    if ok and item.part.tool_name in PROPOSAL_TOOLS:
                         yield event("proposal", {"proposal": payload.get("data") or {}})
                 elif isinstance(item, PartStartEvent) and isinstance(item.part, TextPart):
                     if item.part.content:

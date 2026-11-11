@@ -1936,3 +1936,13 @@ mdui-button-icon[classname~="mobile-drawer-close"] {
   justify-content: flex-end;
   gap: var(--gs-space-2);
 }
+
+.assistant-plan-notes {
+  display: grid;
+  gap: var(--gs-space-1);
+  margin: 0;
+  padding-left: var(--gs-space-4);
+  color: rgb(var(--mdui-color-on-surface-variant));
+  font-size: 0.8rem;
+  line-height: 1.5;
+}

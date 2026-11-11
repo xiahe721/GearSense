@@ -288,6 +288,7 @@ export function verifyAssistant() {
 }
 export type AssistantStatus = { enabled: boolean; model: string | null; source: string; offline: boolean };
 export type ImportProposal = {
+  kind: "import_mapping";
   upload_id: string;
   mapping: {
     channel_columns: string[];
@@ -312,12 +313,40 @@ export type ImportProposal = {
   };
   notes: string[];
 };
+export type TrainingPlanProposal = {
+  kind: "training_plan";
+  dataset: { version_id: string; segments: number; files: number; classes: number };
+  plan: {
+    dataset_version_id: string;
+    task_type: "single" | "multilabel";
+    feature_mode: string;
+    feature_groups: string[];
+    model_id: string;
+    multi_model: string;
+    preprocessing: string;
+    split_strategy: string;
+    tune_thresholds: boolean;
+    channels: number[];
+    epochs: number;
+    sample_limit: number;
+    batch_size: number;
+    seed: number;
+  };
+  route: string;
+  feature_mode: { id: string; label: string; dimension: number | null };
+  model: { id: string; label: string };
+  split: { id: string; label: string };
+  requirements: string[];
+  notes: string[];
+  blocked: string[];
+};
+export type Proposal = ImportProposal | TrainingPlanProposal;
 export type AssistantEvent =
   | { type: "start"; scope: { dataset_version_id: string | null; job_id: string | null; upload_id: string | null } }
   | { type: "tool_call"; name: string; arguments: Record<string, unknown> }
   | { type: "tool_result"; name: string; ok: boolean; error: string | null }
   | { type: "text"; delta: string }
-  | { type: "proposal"; proposal: ImportProposal }
+  | { type: "proposal"; proposal: Proposal }
   | { type: "done"; message: string; tools: Array<{ name: string; ok: boolean | null }> }
   | { type: "error"; code: string; message: string };
 export function assistantStatus() {

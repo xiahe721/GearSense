@@ -151,6 +151,18 @@ class ToolGatewayTests(AssistantTestCase):
         # Datasets are readable by any signed-in user today, matching the pages.
         self.assertTrue(invoke(self.user_id, "list_datasets", {})["ok"])
 
+    def test_training_plan_proposal_carries_evidence(self) -> None:
+        version_id = self.add_dataset(Path(tempfile.mkdtemp()))
+        result = invoke(self.user_id, "suggest_training_plan", {"version_id": version_id, "task_type": "single"})
+        self.assertTrue(result["ok"], result)
+        proposal = result["data"]
+        self.assertEqual(proposal["kind"], "training_plan")
+        self.assertEqual(proposal["dataset"]["version_id"], version_id)
+        self.assertGreaterEqual(proposal["dataset"]["segments"], 1)
+        self.assertTrue(proposal["feature_mode"]["label"])
+        self.assertTrue(proposal["model"]["label"])
+        self.assertEqual(proposal["plan"]["task_type"], "single")
+
     def test_suggestion_is_a_plan_and_creates_nothing(self) -> None:
         version_id = self.add_dataset(Path(tempfile.mkdtemp()))
         result = invoke(self.user_id, "suggest_training_plan", {"version_id": version_id, "task_type": "single"})
@@ -331,6 +343,14 @@ class StreamTests(AssistantTestCase):
         self.assertIn("80 个片段", done["message"])
         self.assertEqual(done["tools"][0]["name"], "dataset_card")
         self.assertTrue(done["tools"][0]["ok"])
+
+    def test_training_plan_proposal_is_streamed(self) -> None:
+        version_id = self.add_dataset(Path(tempfile.mkdtemp()))
+        events = self.collect("推荐一个训练配置", dataset_version_id=version_id)
+        proposal = dict(events)["proposal"]["proposal"]
+        self.assertEqual(proposal["kind"], "training_plan")
+        self.assertEqual(proposal["plan"]["dataset_version_id"], version_id)
+        self.assertTrue(proposal["model"]["label"])
 
     def test_failed_tool_is_marked_in_the_trail(self) -> None:
         events = self.collect("看看数据集", dataset_version_id="missing")

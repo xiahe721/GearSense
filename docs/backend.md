@@ -92,6 +92,14 @@ wizard; the user still submits through the normal `complete` endpoint. A failed
 dry run comes back as a tool error with its code, which the model can correct
 against.
 
+The training copilot uses `suggest_training_plan`, which turns the dataset's
+capabilities into a `TrainingPlan` proposal with the evidence behind it (feature
+mode and dimension, model label, split label, blocked options). The proposal is
+streamed as a `proposal` event, rendered as a card, and applied to the existing
+training form; submitting still goes through the normal workflow and job
+endpoints. The assistant picks only from what `capabilities` reports available,
+so it cannot suggest a mode the dataset does not support.
+
 This is still a spike: no sessions, no stored proposals, and no writes.
 
 ## Configuration

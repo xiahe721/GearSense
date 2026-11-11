@@ -32,6 +32,8 @@ import {
   RunInsights,
   FeatureOption,
   ImportProposal,
+  Proposal,
+  TrainingPlanProposal,
   DatasetSegment,
   DatasetSegments,
   DatasetProbe,
@@ -237,18 +239,63 @@ type AssistantTurn =
       role: "assistant";
       text: string;
       tools: Array<{ name: string; ok: boolean | null }>;
-      proposal?: ImportProposal;
+      proposal?: Proposal;
       error?: string;
     };
+
+function TrainingPlanCard({
+  proposal,
+  onApply,
+  canApply,
+}: {
+  proposal: TrainingPlanProposal;
+  onApply?: (proposal: Proposal) => void;
+  canApply: boolean;
+}) {
+  const plan = proposal.plan;
+  return (
+    <div className="assistant-proposal">
+      <b>训练配置建议</b>
+      <dl>
+        <div><dt>数据</dt><dd>{proposal.dataset.segments} 片段 · {proposal.dataset.classes} 类</dd></div>
+        <div>
+          <dt>任务</dt>
+          <dd>{plan.task_type === "multilabel" ? "复合故障多标签" : "单标签分类"}</dd>
+        </div>
+        <div>
+          <dt>特征</dt>
+          <dd>
+            {proposal.feature_mode.label}
+            {proposal.feature_mode.dimension ? ` · ${proposal.feature_mode.dimension} 维` : ""}
+          </dd>
+        </div>
+        <div><dt>模型</dt><dd>{proposal.model.label}</dd></div>
+        <div><dt>切分</dt><dd>{proposal.split.label}</dd></div>
+      </dl>
+      {proposal.notes.length > 0 && (
+        <ul className="assistant-plan-notes">
+          {proposal.notes.map((note) => <li key={note}>{note}</li>)}
+        </ul>
+      )}
+      {canApply && (
+        <mdui-button variant="tonal" className="compact" onClick={() => onApply?.(proposal)}>
+          应用到训练表单
+        </mdui-button>
+      )}
+    </div>
+  );
+}
 
 function AssistantPanel({
   scope,
   suggestions,
   onApplyProposal,
+  applyProposalKind,
 }: {
   scope: { dataset?: string; job?: string; upload?: string };
   suggestions: string[];
-  onApplyProposal?: (proposal: ImportProposal) => void;
+  onApplyProposal?: (proposal: Proposal) => void;
+  applyProposalKind?: Proposal["kind"];
 }) {
   const status = useQuery({ queryKey: ["assistant-status"], queryFn: assistantStatus, staleTime: 60_000 });
   const [open, setOpen] = useState(false);
@@ -384,7 +431,7 @@ function AssistantPanel({
                       ))}
                     </ul>
                   )}
-                  {turn.proposal && (
+                  {turn.proposal && turn.proposal.kind === "import_mapping" && (
                     <div className="assistant-proposal">
                       <b>字段映射建议</b>
                       <dl>
@@ -395,12 +442,19 @@ function AssistantPanel({
                         <div><dt>预计片段</dt><dd>{turn.proposal.preview.segments ?? "—"}</dd></div>
                         <div><dt>类别</dt><dd>{(turn.proposal.preview.classes ?? []).map((item) => item.name).join("、") || "—"}</dd></div>
                       </dl>
-                      {onApplyProposal && turn.proposal.upload_id === scope.upload && (
+                      {onApplyProposal && turn.proposal.kind === applyProposalKind && turn.proposal.upload_id === scope.upload && (
                         <mdui-button variant="tonal" className="compact" onClick={() => onApplyProposal(turn.proposal!)}>
                           应用到导入表单
                         </mdui-button>
                       )}
                     </div>
+                  )}
+                  {turn.proposal && turn.proposal.kind === "training_plan" && (
+                    <TrainingPlanCard
+                      proposal={turn.proposal}
+                      onApply={onApplyProposal}
+                      canApply={Boolean(onApplyProposal) && turn.proposal.kind === applyProposalKind}
+                    />
                   )}
                   {turn.text && <p>{turn.text}</p>}
                   {turn.error && <p className="assistant-error">{turn.error}</p>}
@@ -608,8 +662,13 @@ function App() {
   const [importDraftActive, setImportDraftActive] = useState(false);
   const [assistantUpload, setAssistantUpload] = useState<string | null>(null);
   const [assistantProposal, setAssistantProposal] = useState<ImportProposal | null>(null);
-  const applyProposal = useCallback((proposal: ImportProposal) => setAssistantProposal(proposal), []);
+  const [assistantPlan, setAssistantPlan] = useState<TrainingPlanProposal | null>(null);
+  const applyProposal = useCallback((proposal: Proposal) => {
+    if (proposal.kind === "import_mapping") setAssistantProposal(proposal);
+    else setAssistantPlan(proposal);
+  }, []);
   const clearProposal = useCallback(() => setAssistantProposal(null), []);
+  const clearPlan = useCallback(() => setAssistantPlan(null), []);
   const routePage = routeToPage(location.pathname);
   const page: Page = user && (
     (routePage === "admin" && user.role !== "admin") ||
@@ -992,7 +1051,11 @@ function App() {
           />
         )}
         {page === "workflow" && (
-          <Workflow onSubmitted={() => setPage("jobs")} />
+          <Workflow
+            onSubmitted={() => setPage("jobs")}
+            appliedPlan={assistantPlan}
+            onPlanApplied={clearPlan}
+          />
         )}
         {page === "jobs" && <Jobs user={user} />}
         {page === "models" && <Models />}
@@ -1005,7 +1068,8 @@ function App() {
         <AssistantPanel
           scope={{ dataset: assistantDataset, job: assistantJob, upload: assistantUpload ?? undefined }}
           suggestions={assistantSuggestions}
-          onApplyProposal={page === "dataset-import" ? applyProposal : undefined}
+          onApplyProposal={page === "dataset-import" || page === "workflow" ? applyProposal : undefined}
+          applyProposalKind={page === "dataset-import" ? "import_mapping" : page === "workflow" ? "training_plan" : undefined}
         />
       )}
       </div>
@@ -1954,7 +2018,15 @@ function SignalChart({ points, xLabel }: { points: Array<{ x: number; y: number 
   );
 }
 
-function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
+function Workflow({
+  onSubmitted,
+  appliedPlan,
+  onPlanApplied,
+}: {
+  onSubmitted: () => void;
+  appliedPlan: TrainingPlanProposal | null;
+  onPlanApplied: () => void;
+}) {
   const location = useLocation();
   const datasets = useQuery({
     queryKey: ["datasets"],
@@ -2096,6 +2168,22 @@ function Workflow({ onSubmitted }: { onSubmitted: () => void }) {
       );
     }
   }
+  useEffect(() => {
+    if (!appliedPlan) return;
+    const plan = appliedPlan.plan;
+    if (plan.dataset_version_id !== dataset) setDataset(plan.dataset_version_id);
+    if (plan.task_type !== taskType) changeTaskType(plan.task_type);
+    setFeatureMode(plan.feature_mode);
+    setModel(plan.model_id);
+    setMultiModel(plan.multi_model);
+    setPreprocessing(plan.preprocessing);
+    setSplitStrategy(plan.split_strategy);
+    setTuneThresholds(plan.tune_thresholds);
+    setMessage("已应用助手建议的训练配置，请检查后提交。");
+    setStep(3);
+    onPlanApplied();
+  }, [appliedPlan]);
+
   const effectiveModel = taskType === "multilabel" ? multiModel : model;
   const effectiveFeatureMode = taskType === "multilabel" ? "compound" : featureMode;
   async function submit() {

@@ -79,9 +79,28 @@ def suggest_training_plan(db: Session, user: User, version_id: str, task_type: s
         require_consistent(plan)
     except TrainingPlanError as exc:
         raise DomainError(422, str(exc), code="PLAN_INCONSISTENT") from exc
+    mode = next((item for item in capabilities["feature_modes"] if item["id"] == plan.feature_mode), None)
+    split = next((item for item in capabilities["split_strategies"] if item["id"] == plan.split_strategy), None)
+    model_id = plan.multi_model if task_type == "multilabel" else plan.model_id
+    catalogue = capabilities["multilabel_models"] if task_type == "multilabel" else capabilities["models"]
+    model = next((item for item in catalogue if item["id"] == model_id), {"id": model_id, "label": model_id})
     return {
+        "kind": "training_plan",
+        "dataset": {
+            "version_id": version_id,
+            "segments": capabilities["summary"]["segment_count"],
+            "files": capabilities["summary"]["file_count"],
+            "classes": capabilities["summary"]["class_count"],
+        },
         "plan": plan.model_dump(),
         "route": plan.route,
+        "feature_mode": {
+            "id": plan.feature_mode,
+            "label": (mode or {}).get("label", plan.feature_mode),
+            "dimension": (mode or {}).get("dimension"),
+        },
+        "model": {"id": model_id, "label": model["label"]},
+        "split": {"id": plan.split_strategy, "label": (split or {}).get("label", plan.split_strategy)},
         "requirements": task["requirements"],
         "notes": [
             f"{item['id']}: {item['reason']}"
@@ -179,6 +198,7 @@ def propose_import_mapping(
     )
     overview = preview.get("overview") or {}
     return {
+        "kind": "import_mapping",
         "upload_id": upload_id,
         "mapping": mapping,
         "file_labels": dict(file_labels or {}),
