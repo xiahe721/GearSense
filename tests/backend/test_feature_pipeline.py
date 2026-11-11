@@ -189,6 +189,7 @@ class FeatureSpecTests(unittest.TestCase):
     def test_job_creation_rejects_unsupported_feature_mode(self) -> None:
         manifest = make_spec(8).to_metadata()
         config = {
+            "dataset_version_id": "test-version",
             "feature_mode": "compact",
             "feature_groups": [],
             "channels": [],

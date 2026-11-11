@@ -40,6 +40,8 @@ The production Compose stack uses Nginx to serve the built frontend and proxy AP
 | `platform/backend/app/main.py` | FastAPI construction, startup lifecycle, middleware, router registration, health route, and optional built-frontend mount. |
 | `platform/backend/app/api/v1/` | Versioned HTTP routes: parse the request, enforce access, delegate to one service call. |
 | `platform/backend/app/services/` | Use cases shared by routes, the worker, and future assistant tools. |
+| `platform/backend/app/contracts.py` | `TrainingPlan`: the typed, versioned training configuration (the request schema inherits it). |
+| `platform/backend/app/capabilities.py` | What one dataset supports, with availability, reasons, and defaults. |
 | `platform/backend/app/errors.py` | `DomainError`: an HTTP error that also carries a stable `code`. |
 | `platform/backend/app/schemas/` | Pydantic request and response shapes. |
 | `platform/backend/app/db/` | SQLAlchemy models, sessions, and database setup. |
@@ -54,7 +56,7 @@ Three registries are the intended extension points:
 
 - `app/datasets/adapters/readers.py` — a new source format is a reader registered for its suffixes.
 - `app/ml/trainers/` — a new training route is a module exposing `(config, artifact_dir, progress, cancel)` and registered in `TRAINERS`; `app/ml/training.py` re-exports `train_ml` / `train_cnn` as the stable façade.
-- `app/services/` — a new workflow step or assistant tool calls an existing service rather than reimplementing it.
+- `app/services/` and `app/capabilities.py` — a new workflow step or assistant tool asks what a dataset supports, then calls an existing service instead of reimplementing a rule.
 
 The page views currently live together in `App.tsx`. Keep edits localized to the owning page and shared helpers; extract a component or module when it establishes a useful boundary or removes meaningful duplication. Experiments should call shared ML modules where practical and must not become runtime imports of the deployed application.
 

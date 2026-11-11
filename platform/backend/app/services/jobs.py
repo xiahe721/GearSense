@@ -6,12 +6,14 @@ import shutil
 import uuid
 from datetime import datetime, timedelta, timezone
 
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.contracts import TrainingPlan, TrainingPlanError, require_consistent
 from app.db.models import DatasetVersion, Job, RegisteredModel, User, Workflow
-from app.errors import DomainError
+from app.errors import DomainError, message_for_validation
 from app.jobs.queue import enqueue, event
 from app.ml.dataset_spec import DatasetSpecError, dataset_spec_from_config
 from app.ml.feature_registry import FeatureSelectionError, resolve_channels, resolve_selection
@@ -23,26 +25,31 @@ def view(job: Job) -> dict:
     return {"id": job.id, "kind": job.kind, "status": job.status, "progress": job.progress, "stage": job.stage, "config": job.config, "result": job.result, "error": job.error, "cancel_requested": job.cancel_requested, "owner_id": job.owner_id, "created_at": job.created_at, "updated_at": job.updated_at}
 
 
+def _plan_error(error: ValidationError) -> DomainError:
+    message, field = message_for_validation(error)
+    return DomainError(422, message, code="PLAN_INVALID", field=field)
+
+
 def validate_feature_request(config: dict) -> None:
-    """Reject unsupported feature requests before a job is queued."""
-    task_type = str(config.get("task_type") or "single").strip().lower()
-    if task_type not in {"single", "multilabel"}:
-        raise DomainError(422, f"未知的训练任务类型: {task_type}", code="TASK_TYPE_UNKNOWN", field="task_type")
-    if task_type == "multilabel" and config.get("multi_model") not in {None, "auto"} | set(CANDIDATE_MODELS):
-        raise DomainError(422, f"未知的复合故障模型: {config.get('multi_model')}", code="MODEL_UNKNOWN", field="multi_model")
+    """Reject a plan the dataset or the route cannot run, before queueing."""
+    try:
+        plan = TrainingPlan.model_validate(config)
+    except ValidationError as exc:
+        raise _plan_error(exc) from exc
+    try:
+        require_consistent(plan)
+    except TrainingPlanError as exc:
+        raise DomainError(422, str(exc), code="PLAN_INCONSISTENT") from exc
+    if plan.task_type == "multilabel" and plan.multi_model not in {None, "auto"} | set(CANDIDATE_MODELS):
+        raise DomainError(422, f"未知的复合故障模型: {plan.multi_model}", code="MODEL_UNKNOWN", field="multi_model")
+    # ``feature_mode`` keeps its old meaning: omitted means the route's default.
+    mode = config.get("feature_mode") or ("compound" if plan.task_type == "multilabel" else plan.feature_mode)
     try:
         spec = dataset_spec_from_config(config)
-        if config.get("model_id") == "cnn_wavelet":
-            if task_type == "multilabel":
-                raise DomainError(422, "复合故障多标签路线暂不支持小波 CWT + CNN；请选择随机森林、极端随机树、SVM 或自动优化", code="MODEL_INCOMPATIBLE")
-            resolve_channels(spec, config.get("channels"))
+        if plan.route == "cnn":
+            resolve_channels(spec, plan.channels)
         else:
-            resolve_selection(
-                config.get("feature_mode") or ("compound" if task_type == "multilabel" else "compact"),
-                spec,
-                config.get("feature_groups"),
-                config.get("channels"),
-            )
+            resolve_selection(mode, spec, plan.feature_groups, plan.channels)
     except (DatasetSpecError, FeatureSelectionError) as exc:
         raise DomainError(422, str(exc), code="FEATURE_SELECTION_INVALID") from exc
 

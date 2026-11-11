@@ -2,9 +2,9 @@ from __future__ import annotations
 import csv
 import hashlib, mimetypes
 from pathlib import Path
-from fastapi import HTTPException
 import numpy as np
 from app.config import settings
+from app.errors import DomainError
 from app.ml.dataset_spec import A6_CHANNELS
 
 SUPPORTED = {".csv", ".npy", ".npz", ".json", ".txt", ".parquet"}
@@ -14,7 +14,7 @@ def resolve_import_path(raw: str) -> Path:
     for root in settings.allowed_import_roots:
         try: candidate.relative_to(root); return candidate
         except ValueError: pass
-    raise HTTPException(403, "路径不在允许的导入目录内")
+    raise DomainError(403, "路径不在允许的导入目录内", code="IMPORT_PATH_FORBIDDEN", field="path")
 
 def checksum(path: Path) -> str:
     digest = hashlib.sha256()
@@ -23,7 +23,7 @@ def checksum(path: Path) -> str:
     return digest.hexdigest()
 
 def scan(path: Path, include_checksum: bool = False, default_sample_rate_hz: float | None = None) -> dict:
-    if not path.is_dir(): raise HTTPException(400, "数据集目录不存在")
+    if not path.is_dir(): raise DomainError(400, "数据集目录不存在", code="IMPORT_PATH_MISSING", field="path")
     files = []
     for item in sorted(p for p in path.rglob("*") if p.is_file() and p.name != "session.json" and p.suffix.lower() in SUPPORTED):
         data = {"relative_path": str(item.relative_to(path)), "size_bytes": item.stat().st_size, "content_type": mimetypes.guess_type(item.name)[0] or "application/octet-stream"}

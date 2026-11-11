@@ -19,6 +19,7 @@ import numpy as np
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import capabilities
 from app.config import settings
 from app.db.models import DatasetVersion, Job, User
 from app.datasets.adapters import SUPPORTED_SUFFIXES, inspect_source_file
@@ -136,6 +137,16 @@ def feature_options_for(db: Session, version_id: str) -> dict:
         "channel_count": spec.channel_count,
         "channels": [channel.to_metadata() for channel in spec.channels],
     }
+
+
+def capabilities_for(db: Session, version_id: str) -> dict:
+    """Every choice this dataset supports, with availability and defaults."""
+    item = get_version(db, version_id)
+    try:
+        spec = dataset_spec_from_manifest(item.manifest)
+    except DatasetSpecError as exc:
+        raise DomainError(422, f"数据集元数据不完整：{exc}", code="DATASET_SPEC_INCOMPLETE") from exc
+    return {"dataset_version_id": item.id, **capabilities.build(spec, item.manifest)}
 
 
 def owned(db: Session, version_id: str, user: User) -> DatasetVersion:

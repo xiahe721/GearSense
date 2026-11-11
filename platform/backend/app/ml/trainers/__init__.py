@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable
 
+from app.contracts import route_for
 from app.ml.trainers.cnn import train_cnn
 from app.ml.trainers.multilabel import train_multilabel
 from app.ml.trainers.single_label import train_single_label
@@ -33,16 +34,6 @@ TRAINERS: dict[str, TrainerSpec] = {
         TrainerSpec("cnn", "小波 CWT + CNN", frozenset({"single"}), train_cnn),
     )
 }
-
-
-def route_for(config: dict) -> str:
-    """Pick the training route a job config asks for."""
-    task = str(config.get("task_type") or "single").strip().lower()
-    if task == "multilabel":
-        return "multilabel"
-    if config.get("model_id") == "cnn_wavelet":
-        return "cnn"
-    return "single_label"
 
 
 def train(config: dict, artifact_dir, progress, cancel) -> dict:

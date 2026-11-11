@@ -10,6 +10,7 @@ from app.api.v1 import auth, datasets, jobs, models, predictions, users, workflo
 from app.config import settings
 from app.db.models import User
 from app.db.session import SessionLocal, init_db
+from app.errors import install as install_error_handlers
 from app.services import datasets as datasets_service
 from app.services import jobs as jobs_service
 
@@ -29,6 +30,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="GearSense Diagnosis Platform", version="0.1.0", lifespan=lifespan)
+install_error_handlers(app)
 app.add_middleware(CORSMiddleware, allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
 for router in (

@@ -2,13 +2,14 @@ from pathlib import Path
 import uuid
 
 import numpy as np
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import current_user
 from app.config import settings
 from app.db.models import Prediction, RegisteredModel, User
 from app.db.session import get_db
+from app.errors import DomainError
 from app.ml import multilabel as ml_labels, wavelet
 from app.ml.dataset_spec import DatasetSpec, DatasetSpecError
 from app.ml.feature_registry import FeatureSelection, selection_from_metadata
@@ -27,7 +28,7 @@ def _artifact_path(model: RegisteredModel) -> Path:
     try:
         download_uri(uri, path)
     except Exception as exc:
-        raise HTTPException(409, f"模型文件不可用: {exc}") from exc
+        raise DomainError(409, f"模型文件不可用: {exc}", code="MODEL_ARTIFACT_UNAVAILABLE") from exc
     return path
 
 
@@ -42,7 +43,7 @@ def _load_artifact(path: Path) -> dict:
 
         payload = joblib.load(path)
     if not isinstance(payload, dict) or not isinstance(payload.get("feature_spec"), dict):
-        raise HTTPException(409, "模型文件缺少特征定义（旧版本训练产物），请重新训练并注册模型后再预测")
+        raise DomainError(409, "模型文件缺少特征定义（旧版本训练产物），请重新训练并注册模型后再预测", code="MODEL_SPEC_MISSING")
     return payload
 
 
@@ -50,15 +51,18 @@ def _input_matrix(payload: PredictionRequest, spec: DatasetSpec) -> np.ndarray:
     try:
         values = np.asarray(payload.values, dtype=np.float64)
     except (TypeError, ValueError) as exc:
-        raise HTTPException(422, "输入必须是数值型通道矩阵") from exc
+        raise DomainError(422, "输入必须是数值型通道矩阵", code="INPUT_NOT_NUMERIC", field="values") from exc
     if values.ndim != 2 or values.shape[0] == 0:
-        raise HTTPException(422, "输入必须是 N×C 的通道矩阵")
+        raise DomainError(422, "输入必须是 N×C 的通道矩阵", code="INPUT_SHAPE_INVALID", field="values")
     if values.shape[1] != spec.channel_count:
-        raise HTTPException(
-            422, f"输入有 {values.shape[1]} 个通道，模型期望 {spec.channel_count} 个"
+        raise DomainError(
+            422,
+            f"输入有 {values.shape[1]} 个通道，模型期望 {spec.channel_count} 个",
+            code="INPUT_CHANNELS_MISMATCH",
+            field="values",
         )
     if not np.isfinite(values).all():
-        raise HTTPException(422, "输入包含非有限值（NaN 或无穷大）")
+        raise DomainError(422, "输入包含非有限值（NaN 或无穷大）", code="INPUT_NOT_FINITE", field="values")
     return values
 
 
@@ -66,10 +70,10 @@ def _predict_ml(payload: dict, values: np.ndarray) -> list[int]:
     try:
         selection: FeatureSelection = selection_from_metadata(payload["feature_spec"])
     except ValueError as exc:
-        raise HTTPException(409, f"模型特征定义不可用：{exc}") from exc
+        raise DomainError(409, f"模型特征定义不可用：{exc}", code="MODEL_SPEC_INVALID") from exc
     features = selection.extract(values).reshape(1, -1)
     if features.shape[1] != selection.dimension:
-        raise HTTPException(409, "模型特征维度与特征定义不一致，请重新训练模型")
+        raise DomainError(409, "模型特征维度与特征定义不一致，请重新训练模型", code="MODEL_DIMENSION_MISMATCH")
     return payload["model"].predict(features).tolist()
 
 
@@ -79,7 +83,7 @@ def _predict_cnn(payload: dict, values: np.ndarray) -> list[int]:
     spec = DatasetSpec.from_metadata(payload["feature_spec"])
     channels = [int(channel) for channel in payload["feature_spec"].get("channels") or []]
     if not channels or any(channel < 0 or channel >= spec.channel_count for channel in channels):
-        raise HTTPException(409, "模型通道定义无效，请重新训练模型")
+        raise DomainError(409, "模型通道定义无效，请重新训练模型", code="MODEL_CHANNELS_INVALID")
     scales, _ = wavelet.make_scales(spec.sample_rate_hz, spec.band_limit_hz)
     scalogram = np.stack(
         [
@@ -110,22 +114,22 @@ def _predict_multilabel(trained: dict, values: np.ndarray, preprocessing: str, w
     try:
         selection: FeatureSelection = selection_from_metadata(trained["feature_spec"])
     except ValueError as exc:
-        raise HTTPException(409, f"模型特征定义不可用：{exc}") from exc
+        raise DomainError(409, f"模型特征定义不可用：{exc}", code="MODEL_SPEC_INVALID") from exc
     labels = [str(value) for value in trained.get("labels") or []]
     if not labels:
-        raise HTTPException(409, "复合故障模型缺少标签定义，请重新训练")
+        raise DomainError(409, "复合故障模型缺少标签定义，请重新训练", code="MODEL_LABELS_MISSING")
     positions = [int(value) for value in trained.get("feature_positions") or []]
     if not positions:
-        raise HTTPException(409, "复合故障模型缺少通道定义，请重新训练")
+        raise DomainError(409, "复合故障模型缺少通道定义，请重新训练", code="MODEL_POSITIONS_MISSING")
     thresholds = np.asarray(trained.get("thresholds") or [0.5] * len(labels), dtype=np.float64)
     if thresholds.shape[0] != len(labels):
-        raise HTTPException(409, "复合故障模型的标签与阈值数量不一致")
+        raise DomainError(409, "复合故障模型的标签与阈值数量不一致", code="MODEL_THRESHOLDS_INVALID")
     window = int(selection.spec.window or trained["feature_spec"].get("window") or 0)
     if window <= 0:
-        raise HTTPException(409, "复合故障模型缺少窗口长度定义")
+        raise DomainError(409, "复合故障模型缺少窗口长度定义", code="MODEL_WINDOW_MISSING")
     count = int(values.shape[0] // window)
     if count < 1:
-        raise HTTPException(422, f"复合故障诊断至少需要 {window} 行连续信号；当前只有 {values.shape[0]} 行")
+        raise DomainError(422, f"复合故障诊断至少需要 {window} 行连续信号；当前只有 {values.shape[0]} 行", code="INPUT_TOO_SHORT", field="values")
     features = np.stack(
         [
             selection.extract(
@@ -135,7 +139,7 @@ def _predict_multilabel(trained: dict, values: np.ndarray, preprocessing: str, w
         ]
     )
     if features.shape[1] <= max(positions):
-        raise HTTPException(409, "模型通道位置超出当前特征维度，请重新训练")
+        raise DomainError(409, "模型通道位置超出当前特征维度，请重新训练", code="MODEL_POSITIONS_INVALID")
     probabilities_matrix = ml_labels.probabilities(
         trained["models"], features[:, positions], len(labels)
     )
@@ -167,22 +171,22 @@ def _predict_multilabel(trained: dict, values: np.ndarray, preprocessing: str, w
 def predict(payload: PredictionRequest, user: User = Depends(current_user), db: Session = Depends(get_db)):
     model = db.get(RegisteredModel, payload.model_id)
     if not model or (model.owner_id != user.id and user.role != "admin"):
-        raise HTTPException(404, "模型不存在")
+        raise DomainError(404, "模型不存在", code="MODEL_NOT_FOUND")
     artifact = _artifact_path(model)
     trained = _load_artifact(artifact)
     try:
         spec = DatasetSpec.from_metadata(trained["feature_spec"])
     except DatasetSpecError as exc:
-        raise HTTPException(409, f"模型特征定义不可用：{exc}") from exc
+        raise DomainError(409, f"模型特征定义不可用：{exc}", code="MODEL_SPEC_INVALID") from exc
     values = _input_matrix(payload, spec)
     preprocessing = trained.get("preprocessing") or "dataset_default"
     if trained.get("task_type") == "multilabel":
         try:
             result = _predict_multilabel(trained, values, preprocessing, payload.window_ratio)
-        except HTTPException:
+        except DomainError:
             raise
         except Exception as exc:
-            raise HTTPException(422, f"推理失败: {exc}") from exc
+            raise DomainError(422, f"推理失败: {exc}", code="PREDICTION_FAILED") from exc
         result.update(
             {
                 "class_names": trained.get("label_names") or trained.get("classes") or [],
@@ -196,10 +200,10 @@ def predict(payload: PredictionRequest, user: User = Depends(current_user), db: 
         try:
             processed = preprocess_segment(values, preprocessing)
             prediction = _predict_cnn(trained, processed) if "state_dict" in trained else _predict_ml(trained, processed)
-        except HTTPException:
+        except DomainError:
             raise
         except Exception as exc:
-            raise HTTPException(422, f"推理失败: {exc}") from exc
+            raise DomainError(422, f"推理失败: {exc}", code="PREDICTION_FAILED") from exc
         result = {
             "prediction": prediction,
             "class_names": (model.metadata_json or {}).get("classes") or trained.get("classes") or [],
