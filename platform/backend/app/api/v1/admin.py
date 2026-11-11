@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.assistant import config as assistant_config
-from app.assistant.agent import build_agent
+from app.assistant.agent import check_connection
 from app.auth.dependencies import require_roles
 from app.db.models import User
 from app.db.session import get_db
@@ -47,8 +47,12 @@ async def verify_assistant(_: User = Depends(require_roles("admin")), db: Sessio
     if config.is_mock:
         return {"ok": True, "message": "离线模拟模式，无需验证"}
     try:
-        agent = build_agent(config)
-        await agent.run("只回复 ok")
+        await check_connection(config)
         return {"ok": True, "message": "连接正常"}
+    except TimeoutError:
+        return {"ok": False, "message": "连接超时：检查网络、接口地址或代理设置"}
     except Exception as exc:  # noqa: BLE001 - report any provider failure as text
-        return {"ok": False, "message": assistant_config.sanitize(str(exc), config.api_key)}
+        message = assistant_config.sanitize(str(exc), config.api_key)
+        if "timed out" in message.lower():
+            return {"ok": False, "message": "连接超时：检查网络、接口地址或代理设置"}
+        return {"ok": False, "message": message}

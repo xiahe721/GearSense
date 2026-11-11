@@ -63,7 +63,7 @@ def _instructions(ctx: RunContext[AssistantDeps]) -> str:
 def build_agent(config: AssistantConfig) -> Agent[AssistantDeps, str]:
     """Build the agent for one resolved configuration."""
     agent: Agent[AssistantDeps, str] = Agent(
-        _resolve_model(config),
+        build_model(config),
         deps_type=AssistantDeps,
         instructions=_instructions,
         retries=1,
@@ -104,11 +104,19 @@ def build_agent(config: AssistantConfig) -> Agent[AssistantDeps, str]:
     return agent
 
 
+async def check_connection(config: AssistantConfig, timeout: float = 15.0) -> str:
+    """One minimal round trip with no tools, no dependencies, and a short timeout."""
+    agent: Agent[None, str] = Agent(build_model(config), instructions="只回复 ok。")
+    result = await agent.run("你好", timeout=timeout)
+    return str(result.output)
+
+
 def usage_limits() -> UsageLimits:
     return UsageLimits(request_limit=MAX_REQUESTS)
 
 
-def _resolve_model(config: AssistantConfig):
+def build_model(config: AssistantConfig):
+    """Provider model for one configuration; the mock is offline."""
     if config.is_mock:
         return scripted_model()
     base_url = config.base_url or (OLLAMA_BASE_URL if config.provider == "ollama" else None)

@@ -186,6 +186,19 @@ class AdminApiTests(AssistantTestBase):
         body = asyncio.run(self.admin.verify_assistant(self.user(), self.db))
         self.assertFalse(body["ok"])
 
+    def test_connection_check_needs_no_dependencies(self) -> None:
+        from pydantic_ai.messages import ModelResponse, TextPart
+        from pydantic_ai.models.function import FunctionModel
+
+        from app.assistant import agent as assistant_agent
+        from app.assistant.config import AssistantConfig
+
+        model = FunctionModel(function=lambda messages, info: ModelResponse(parts=[TextPart("ok")]))
+        config = AssistantConfig("openai-compatible", "test", None, "sk-test", "test")
+        with patch.object(assistant_agent, "build_model", return_value=model):
+            text = asyncio.run(assistant_agent.check_connection(config))
+        self.assertIn("ok", text)
+
     def test_verify_skips_mock_configuration(self) -> None:
         self.admin.write_assistant(payload(provider="mock", model="mock"), self.user(), self.db)
         body = asyncio.run(self.admin.verify_assistant(self.user(), self.db))
