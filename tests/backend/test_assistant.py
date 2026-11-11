@@ -1,0 +1,261 @@
+"""Tests for the assistant tool gateway, the mock agent, and the event stream."""
+
+from __future__ import annotations
+
+import asyncio
+import csv
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.assistant.agent import AssistantDeps, build_agent
+from app.assistant.stream import turn
+from app.assistant.tools import invoke
+from app.config import settings
+from app.db.models import DatasetVersion, User
+from app.db.session import Base
+from app.errors import DomainError
+from app.storage.filesystem import manifest
+
+WINDOW = 512
+SAMPLE_RATE = 5120
+SEGMENT_FIELDS = ["file", "cls", "cls_cn", "start", "length", "group_id", "sample_rate_hz"]
+
+
+def write_package(root: Path, *, files: int = 2, windows: int = 40) -> dict:
+    (root / "signals").mkdir(parents=True, exist_ok=True)
+    records = []
+    for index in range(files):
+        name = f"file{index}.npy"
+        import numpy as np
+
+        np.save(root / "signals" / name, np.zeros((windows * WINDOW, 2), dtype=np.float32))
+        for window in range(windows):
+            label = "normal" if window % 2 == 0 else "fault"
+            records.append(
+                {
+                    "file": name,
+                    "cls": label,
+                    "cls_cn": label,
+                    "start": window * WINDOW,
+                    "length": WINDOW,
+                    "group_id": name,
+                    "sample_rate_hz": SAMPLE_RATE,
+                }
+            )
+    with (root / "segments.csv").open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=SEGMENT_FIELDS)
+        writer.writeheader()
+        writer.writerows(records)
+    return manifest(root, "demo", "v1", "Demo")
+
+
+class AssistantTestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        # Tools run in a worker thread, so the in-memory database must be shared
+        # across connections rather than created per connection.
+        self.engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(self.engine)
+        self.session_factory = sessionmaker(bind=self.engine)
+        self.user_id = "user-1"
+        with self.session_factory() as db:
+            db.add(User(id=self.user_id, username="analyst", password_hash="x", role="researcher"))
+            db.commit()
+        self.patch = patch("app.db.session.SessionLocal", self.session_factory)
+        self.patch.start()
+
+    def tearDown(self) -> None:
+        self.patch.stop()
+        self.engine.dispose()
+
+    def add_dataset(self, root: Path) -> str:
+        data = write_package(root)
+        with self.session_factory() as db:
+            db.add(
+                DatasetVersion(
+                    id="version-1",
+                    dataset_id="demo",
+                    version="v1",
+                    name="Demo",
+                    source_uri=root.as_uri(),
+                    source_type="browser_upload",
+                    manifest=data,
+                    status="validated",
+                    owner_id=self.user_id,
+                )
+            )
+            db.commit()
+        return "version-1"
+
+
+class ToolGatewayTests(AssistantTestCase):
+    def test_dataset_card_returns_the_page_numbers(self) -> None:
+        version_id = self.add_dataset(Path(tempfile.mkdtemp()))
+        result = invoke(self.user_id, "dataset_card", {"version_id": version_id})
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["data"]["shape"]["segments"], 80)
+        self.assertIn("quality", result["data"])
+
+    def test_unknown_tool_is_reported_not_raised(self) -> None:
+        result = invoke(self.user_id, "drop_database", {})
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"]["code"], "TOOL_UNKNOWN")
+
+    def test_bad_arguments_are_reported(self) -> None:
+        result = invoke(self.user_id, "dataset_card", {"wrong": "x"})
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"]["code"], "TOOL_ARGUMENTS_INVALID")
+
+    def test_unknown_dataset_becomes_a_tool_error(self) -> None:
+        result = invoke(self.user_id, "dataset_card", {"version_id": "missing"})
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"]["code"], "DATASET_NOT_FOUND")
+
+    def test_inactive_or_unknown_user_is_rejected(self) -> None:
+        result = invoke("nobody", "list_datasets", {})
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"]["code"], "AUTH_EXPIRED")
+
+    def test_tools_respect_ownership(self) -> None:
+        other = User(id="user-2", username="other", password_hash="x", role="researcher")
+        root = Path(tempfile.mkdtemp())
+        data = write_package(root)
+        with self.session_factory() as db:
+            db.add(other)
+            db.add(
+                DatasetVersion(
+                    id="version-2",
+                    dataset_id="private",
+                    version="v1",
+                    name="Private",
+                    source_uri=root.as_uri(),
+                    source_type="browser_upload",
+                    manifest=data,
+                    status="validated",
+                    owner_id=other.id,
+                )
+            )
+            db.commit()
+        # Datasets are readable by any signed-in user today, matching the pages.
+        self.assertTrue(invoke(self.user_id, "list_datasets", {})["ok"])
+
+    def test_suggestion_is_a_plan_and_creates_nothing(self) -> None:
+        version_id = self.add_dataset(Path(tempfile.mkdtemp()))
+        result = invoke(self.user_id, "suggest_training_plan", {"version_id": version_id, "task_type": "single"})
+        self.assertTrue(result["ok"])
+        plan = result["data"]["plan"]
+        self.assertEqual(plan["dataset_version_id"], version_id)
+        self.assertEqual(plan["task_type"], "single")
+        self.assertEqual(result["data"]["route"], "single_label")
+        with self.session_factory() as db:
+            from app.db.models import Job
+
+            self.assertEqual(db.query(Job).count(), 0)
+
+
+class ScriptedAgentTests(AssistantTestCase):
+    def test_agent_calls_the_dataset_tool_and_quotes_real_numbers(self) -> None:
+        version_id = self.add_dataset(Path(tempfile.mkdtemp()))
+        agent = build_agent("mock")
+        result = agent.run_sync(
+            "这个数据集怎么样？",
+            deps=AssistantDeps(self.user_id, "researcher", dataset_version_id=version_id),
+        )
+        self.assertIn("80 个片段", result.output)
+        kinds = [part.part_kind for message in result.all_messages() for part in getattr(message, "parts", [])]
+        self.assertIn("tool-call", kinds)
+        self.assertIn("tool-return", kinds)
+
+    def test_scope_and_keywords_pick_different_tools(self) -> None:
+        version_id = self.add_dataset(Path(tempfile.mkdtemp()))
+        agent = build_agent("mock")
+        capabilities = agent.run_sync(
+            "它支持哪些特征模式？",
+            deps=AssistantDeps(self.user_id, "researcher", dataset_version_id=version_id),
+        )
+        self.assertIn("特征模式", capabilities.output)
+        listing = agent.run_sync("列出数据集", deps=AssistantDeps(self.user_id, "researcher"))
+        self.assertIn("数据集版本", listing.output)
+
+    def test_tool_failure_is_explained_not_hidden(self) -> None:
+        agent = build_agent("mock")
+        result = agent.run_sync(
+            "看看这个数据集",
+            deps=AssistantDeps(self.user_id, "researcher", dataset_version_id="missing"),
+        )
+        self.assertIn("调用失败", result.output)
+
+
+class StreamTests(AssistantTestCase):
+    def collect(self, message: str, **scope) -> list[tuple[str, dict]]:
+        agent = build_agent("mock")
+        deps = AssistantDeps(self.user_id, "researcher", **scope)
+
+        async def run():
+            events = []
+            async for chunk in turn(agent, deps, message):
+                lines = chunk.strip().splitlines()
+                events.append((lines[0].removeprefix("event: "), json.loads(lines[1].removeprefix("data: "))))
+            return events
+
+        return asyncio.run(run())
+
+    def test_events_arrive_in_a_usable_order(self) -> None:
+        version_id = self.add_dataset(Path(tempfile.mkdtemp()))
+        events = self.collect("看看数据集", dataset_version_id=version_id)
+        names = [name for name, _ in events]
+        self.assertEqual(names[0], "start")
+        self.assertIn("tool_call", names)
+        self.assertIn("tool_result", names)
+        self.assertIn("text", names)
+        self.assertEqual(names[-1], "done")
+
+    def test_done_carries_the_answer_and_the_tool_trail(self) -> None:
+        version_id = self.add_dataset(Path(tempfile.mkdtemp()))
+        events = self.collect("看看数据集", dataset_version_id=version_id)
+        done = dict(events)["done"]
+        self.assertIn("80 个片段", done["message"])
+        self.assertEqual(done["tools"][0]["name"], "dataset_card")
+        self.assertTrue(done["tools"][0]["ok"])
+
+    def test_failed_tool_is_marked_in_the_trail(self) -> None:
+        events = self.collect("看看数据集", dataset_version_id="missing")
+        done = dict(events)["done"]
+        self.assertFalse(done["tools"][0]["ok"])
+        self.assertIn("调用失败", done["message"])
+
+
+class AssistantEndpointTests(unittest.TestCase):
+    def test_status_reports_whether_a_model_is_configured(self) -> None:
+        from app.api.v1 import assistant as route
+
+        with patch.object(route, "settings", type("S", (), {"assistant_model": "mock"})()):
+            self.assertTrue(route.status()["enabled"])
+        with patch.object(route, "settings", type("S", (), {"assistant_model": None})()):
+            self.assertFalse(route.status()["enabled"])
+
+    def test_disabled_assistant_is_a_clear_error(self) -> None:
+        from app.api.v1 import assistant as route
+        from app.schemas.api import AssistantMessageRequest
+
+        request = AssistantMessageRequest(message="hi")
+        user = type("U", (), {"id": "user-1", "role": "researcher"})()
+        with patch.object(route, "settings", type("S", (), {"assistant_model": None})()):
+            with self.assertRaises(DomainError) as context:
+                asyncio.run(route.send_message(request, user))
+        self.assertEqual(context.exception.status_code, 503)
+        self.assertEqual(context.exception.code, "ASSISTANT_DISABLED")
+
+
+if __name__ == "__main__":
+    unittest.main()

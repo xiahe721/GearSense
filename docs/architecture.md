@@ -42,6 +42,7 @@ The production Compose stack uses Nginx to serve the built frontend and proxy AP
 | `platform/backend/app/services/` | Use cases shared by routes, the worker, and future assistant tools. |
 | `platform/backend/app/contracts.py` | `TrainingPlan`: the typed, versioned training configuration (the request schema inherits it). |
 | `platform/backend/app/capabilities.py` | What one dataset supports, with availability, reasons, and defaults. |
+| `platform/backend/app/assistant/` | Optional analysis assistant: read-only tools, one event stream, no writes. |
 | `platform/backend/app/errors.py` | `DomainError`: an HTTP error that also carries a stable `code`. |
 | `platform/backend/app/schemas/` | Pydantic request and response shapes. |
 | `platform/backend/app/db/` | SQLAlchemy models, sessions, and database setup. |

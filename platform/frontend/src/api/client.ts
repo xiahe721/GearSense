@@ -253,6 +253,59 @@ export async function datasetInsights(versionId: string) {
 export async function jobInsights(jobId: string) {
   return request<RunInsights>(`/api/v1/jobs/${jobId}/insights`);
 }
+export type AssistantStatus = { enabled: boolean; model: string | null };
+export type AssistantEvent =
+  | { type: "start"; scope: { dataset_version_id: string | null; job_id: string | null } }
+  | { type: "tool_call"; name: string; arguments: Record<string, unknown> }
+  | { type: "tool_result"; name: string; ok: boolean; error: string | null }
+  | { type: "text"; delta: string }
+  | { type: "done"; message: string; tools: Array<{ name: string; ok: boolean | null }> }
+  | { type: "error"; code: string; message: string };
+export function assistantStatus() {
+  return request<AssistantStatus>("/api/v1/assistant/status");
+}
+export async function streamAssistantMessage(
+  payload: { message: string; dataset_version_id?: string; job_id?: string },
+  onEvent: (event: AssistantEvent) => void,
+  signal?: AbortSignal,
+) {
+  const headers = new Headers({ "Content-Type": "application/json" });
+  const access = token();
+  if (access) headers.set("Authorization", `Bearer ${access}`);
+  const response = await fetch(`${API}/api/v1/assistant/messages`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+    signal,
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(typeof body.detail === "string" ? body.detail : `请求失败 (${response.status})`);
+  }
+  if (!response.body) throw new Error("浏览器不支持流式响应");
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let boundary = buffer.indexOf("\n\n");
+    while (boundary >= 0) {
+      const block = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+      boundary = buffer.indexOf("\n\n");
+      const event = /^event: (.+)$/m.exec(block)?.[1];
+      const data = /^data: (.+)$/m.exec(block)?.[1];
+      if (!event || !data) continue;
+      try {
+        onEvent({ type: event, ...JSON.parse(data) } as AssistantEvent);
+      } catch {
+        // A malformed frame must not stop the rest of the stream.
+      }
+    }
+  }
+}
 export async function datasetFeatureOptions(versionId: string) {
   return request<DatasetFeatureOptions>(`/api/v1/datasets/${versionId}/feature-options`);
 }

@@ -4,9 +4,10 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlalchemy import select
 
-from app.api.v1 import auth, datasets, jobs, models, predictions, users, workflows
+from app.api.v1 import assistant, auth, datasets, jobs, models, predictions, users, workflows
 from app.config import settings
 from app.db.models import User
 from app.db.session import SessionLocal, init_db
@@ -43,6 +44,7 @@ for router in (
     jobs.run_router,
     models.router,
     predictions.router,
+    assistant.router,
 ):
     app.include_router(router, prefix="/api/v1")
 
@@ -52,6 +54,22 @@ def health():
     return {"status": "ok", "service": "gearsense-api"}
 
 
+class SPAStaticFiles(StaticFiles):
+    """Serve the built SPA and fall back to index.html for client-side routes.
+
+    Mirrors the ``try_files ... /index.html`` rule in the Nginx config, so deep
+    links such as ``/datasets?dataset=...`` work when FastAPI serves the build.
+    """
+
+    async def get_response(self, path: str, scope):
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            if exc.status_code != 404:
+                raise
+            return await super().get_response("index.html", scope)
+
+
 frontend = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 if frontend.exists():
-    app.mount("/", StaticFiles(directory=frontend, html=True), name="frontend")
+    app.mount("/", SPAStaticFiles(directory=frontend, html=True), name="frontend")

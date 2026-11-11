@@ -55,6 +55,28 @@ The worker stores the resolved `feature_spec` (family, groups, channels, sample 
 
 Setting `task_type = "multilabel"` on a job switches the route selected by `app/ml/trainers/route_for`: one module per route (`single_label`, `multilabel`, `cnn`). `app/ml/multilabel.py` owns label parsing, the file-aware train/validation/test split, one binary classifier per fault, validation-only threshold tuning, and multi-label metrics. The compound feature family is registered as `compound` in the feature registry. `app/api/v1/predictions.py` cuts input into non-overlapping windows, averages per-fault scores, and reports the window detection ratio. The single-label route and its artifact format are unchanged; old models remain valid.
 
+## Assistant
+
+`app/assistant/` holds the analysis assistant. It is deliberately thin: one
+agent, six read-only tools, and one event stream.
+
+- Tools (`app/assistant/tools.py`) call the same services and insights the
+  pages use, so the assistant cannot report a number the UI would not show.
+  They return `{"ok": true, "data": ...}` or `{"ok": false, "error": {code,
+  message}}`; a failed tool is data the model can react to, not a crash.
+- `suggest_training_plan` computes a `TrainingPlan` proposal from
+  `capabilities`; it never creates a job. Creating one stays a user action on
+  the existing endpoint.
+- `POST /api/v1/assistant/messages` streams `start`, `tool_call`,
+  `tool_result`, `text`, `done` (and `error`) events. `GET
+  /api/v1/assistant/status` tells the UI whether a model is configured.
+- `A6_ASSISTANT_MODEL=mock` runs a deterministic offline model that picks the
+  same tools by keyword and repeats values from the tool result. It exists for
+  demos and tests, not for production.
+
+This is still a spike: no sessions, no stored proposals, and no writes. Those
+arrive with the import and training copilots.
+
 ## Configuration
 
 | Variable | Purpose | Default behavior |
@@ -67,6 +89,7 @@ Setting `task_type = "multilabel"` on a job switches the route selected by `app/
 | `A6_SECRET_KEY` | Signs bearer tokens. | Development-only key; replace before deployment. |
 | `A6_BOOTSTRAP_ADMIN_USERNAME` | Username created during first bootstrap. | `admin`. |
 | `A6_BOOTSTRAP_ADMIN_PASSWORD` | Password used only when bootstrap creates the account. | `change-me`. |
+| `A6_ASSISTANT_MODEL` | Model for the analysis assistant (`mock` for an offline demo, otherwise `provider:model`). | Unset: the assistant is disabled. |
 | `A6_OBJECT_STORAGE_URL` | S3-compatible endpoint. | Disabled when unset. |
 | `A6_OBJECT_STORAGE_BUCKET` | Bucket for uploads and model artifacts. | `gearsense`. |
 | `A6_OBJECT_STORAGE_ACCESS_KEY`, `A6_OBJECT_STORAGE_SECRET_KEY` | Object-store credentials. | Object storage stays disabled until configured together with the endpoint. |
