@@ -236,6 +236,31 @@ class ImportCopilotTests(AssistantTestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(result["error"]["code"], "IMPORT_MAPPING_INVALID")
 
+    def test_complete_builds_privately_and_leaves_no_build_directory(self) -> None:
+        from app.services import imports as imports_service
+
+        user = type("U", (), {"id": self.user_id, "role": "researcher"})()
+        with self.session_factory() as db:
+            result = imports_service.complete(
+                self.upload_id,
+                "demo-ds",
+                "v1",
+                "Demo",
+                {
+                    "channel_columns": ["a", "b"],
+                    "sample_rate_hz": 5120,
+                    "window_length": 1024,
+                    "hop_length": 1024,
+                    "label_column": "label",
+                },
+                db,
+                user,
+            )
+        session_dir = self.data_root / "uploads" / self.upload_id
+        self.assertTrue((session_dir / "dataset-normalized" / "segments.csv").exists())
+        self.assertEqual(list(session_dir.glob("dataset-build-*")), [])
+        self.assertEqual(result["source_uri"], (session_dir / "dataset-normalized").as_uri())
+
     def test_unknown_upload_is_a_tool_error(self) -> None:
         result = invoke(self.user_id, "propose_import_mapping", {"upload_id": "missing", "channel_columns": ["a"], "sample_rate_hz": 5120})
         self.assertFalse(result["ok"])

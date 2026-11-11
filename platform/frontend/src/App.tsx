@@ -1217,6 +1217,7 @@ function DatasetImportWizard({
   const [message, setMessage] = useState("");
   const [step, setStep] = useState(1);
   const [processedPreview, setProcessedPreview] = useState<DatasetPreview | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const draftActive = Boolean(file || uploadId || probe || processedPreview || name.trim() || datasetId.trim() || path.trim());
   useEffect(() => {
     onDirtyChange(draftActive);
@@ -1398,6 +1399,8 @@ function DatasetImportWizard({
       onComplete();
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "导入失败");
+    } finally {
+      setSubmitting(false);
     }
   }
   return (
@@ -1554,13 +1557,13 @@ function DatasetImportWizard({
                 </>
                 <div className="wizard-actions">
                   {step === 3 ? <mdui-button type="button" variant="outlined" onClick={() => setStep(2)}>返回修改</mdui-button> : <mdui-button type="button" variant="outlined" onClick={() => setStep(3)}>打开完整确认</mdui-button>}
-                  {step === 3 && <mdui-button variant="filled" type="submit">{createElement("mdui-icon-check", { slot: "icon" })}确认并登记</mdui-button>}
+                  {step === 3 && <mdui-button variant="filled" type="submit" disabled={submitting}>{createElement("mdui-icon-check", { slot: "icon" })}确认并登记</mdui-button>}
                 </div>
               </div>}
               {step === 3 && mode === "mounted" && <div className="processed-preview">
                 <div className="mapper-toolbar"><b>登记确认</b><small>服务器目录将按当前路径直接登记。</small></div>
                 <Notice>服务器目录登记不经过文件转换，确认名称、版本和路径后即可登记。</Notice>
-                <div className="wizard-actions"><mdui-button type="button" variant="outlined" onClick={() => setStep(2)}>返回修改</mdui-button><mdui-button variant="filled" type="submit">{createElement("mdui-icon-check", { slot: "icon" })}确认并登记</mdui-button></div>
+                <div className="wizard-actions"><mdui-button type="button" variant="outlined" onClick={() => setStep(2)}>返回修改</mdui-button><mdui-button variant="filled" type="submit" disabled={submitting}>{createElement("mdui-icon-check", { slot: "icon" })}确认并登记</mdui-button></div>
               </div>}
               {step === 1 && mode === "mounted" && <mdui-button type="button" variant="tonal" onClick={() => setStep(2)}>下一步：确认路径</mdui-button>}
               {message && (

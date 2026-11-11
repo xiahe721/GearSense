@@ -1,4 +1,5 @@
 import csv
+import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -37,6 +38,14 @@ class PlatformCoreTests(unittest.TestCase):
         self.assertEqual(data["overview"]["classes"][0]["name"], "正常")
         self.assertIn("train", data["overview"]["classes"][0])
         self.assertIn("test", data["overview"]["classes"][0])
+
+    @unittest.skipIf(sys.platform == "win32", "symlinks need extra privileges on Windows")
+    def test_manifest_skips_files_that_vanish_during_the_walk(self):
+        root = self.make_dataset()
+        (root / "tmp_dead.csv").symlink_to(root / "does-not-exist.csv")
+        data = manifest(root, "custom", "v1", "Custom")
+        self.assertEqual(data["validation"]["status"], "scanned")
+        self.assertNotIn("tmp_dead.csv", [item["relative_path"] for item in data["files"]])
 
     def test_training_resolves_custom_source_uri(self):
         root = self.make_dataset()

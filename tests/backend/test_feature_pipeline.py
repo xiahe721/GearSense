@@ -312,6 +312,27 @@ class ImportIntegrityTests(unittest.TestCase):
         self.assertEqual(context.exception.status_code, 400)
 
 
+class ZipImportTests(unittest.TestCase):
+    def test_zip_members_are_not_left_inside_the_package(self) -> None:
+        import zipfile
+
+        root = Path(tempfile.mkdtemp())
+        source = root / "upload.zip"
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.writestr("a.csv", "t,a,b,label\n0,1,2,inner\n1,2,3,outer\n" * 600)
+            archive.writestr("b.csv", "t,a,b,label\n0,1,2,inner\n1,2,3,outer\n" * 600)
+        output = root / "normalized"
+        build_normalized_dataset(
+            source,
+            output,
+            {"sample_rate_hz": 5120, "window_length": 256, "hop_length": 256, "channel_columns": ["a", "b"], "label_column": "label"},
+        )
+        self.assertTrue((output / "segments.csv").exists())
+        leftovers = [item.name for item in output.iterdir() if item.name.startswith(("tmp", ".import-"))]
+        self.assertEqual(leftovers, [])
+        self.assertEqual(sorted(item.name for item in output.parent.glob(".import-*")), [])
+
+
 class TrainingPipelineTests(unittest.TestCase):
     def test_imported_dataset_trains_rich_features_and_predicts(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

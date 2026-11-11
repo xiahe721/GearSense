@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -223,15 +224,25 @@ def complete(
     if normalized is None:
         if not mapping:
             raise DomainError(400, "需要先探测文件并提交字段映射", code="IMPORT_MAPPING_REQUIRED")
+        # Build privately and swap the finished package in, so two concurrent
+        # submits cannot walk a half-written directory.
         normalized = directory / "dataset-normalized"
+        build = directory / f"dataset-build-{uuid.uuid4().hex[:8]}"
         try:
-            overview = build_normalized_dataset(prepared, normalized, mapping)
+            overview = build_normalized_dataset(prepared, build, mapping)
+            data = manifest(build, dataset_id, version, name, include_checksum=True, default_sample_rate_hz=overview["sample_rate_hz"])
         except (OSError, ValueError) as exc:
+            shutil.rmtree(build, ignore_errors=True)
             raise DomainError(400, str(exc), code="IMPORT_MAPPING_INVALID") from exc
-        data = manifest(normalized, dataset_id, version, name, include_checksum=True, default_sample_rate_hz=overview["sample_rate_hz"])
+        except Exception:
+            shutil.rmtree(build, ignore_errors=True)
+            raise
         data["overview"] = {**overview, "sampling_rate": overview["sample_rate_hz"]}
         data["format"] = overview["format"]
         data["mapping"] = mapping
+        shutil.rmtree(normalized, ignore_errors=True)
+        build.rename(normalized)
+        data["source_uri"] = normalized.as_uri()
     else:
         sample_rate = package_sample_rate(normalized, mapping)
         if sample_rate is None:
@@ -243,7 +254,11 @@ def complete(
         raise DomainError(400, "上传内容中没有可用数据文件", code="DATASET_EMPTY")
     item = DatasetVersion(id=uuid.uuid4().hex, dataset_id=dataset_id, version=version, name=name, source_uri=normalized.as_uri(), source_type="browser_upload", manifest=data, status="validated", owner_id=user.id)
     db.add(item)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise DomainError(409, "数据集版本已存在", code="DATASET_VERSION_EXISTS") from None
     db.refresh(item)
     (settings.data_root / "uploads" / upload_id / "session.json").unlink(missing_ok=True)
     return view(item)

@@ -26,8 +26,19 @@ def scan(path: Path, include_checksum: bool = False, default_sample_rate_hz: flo
     if not path.is_dir(): raise DomainError(400, "数据集目录不存在", code="IMPORT_PATH_MISSING", field="path")
     files = []
     for item in sorted(p for p in path.rglob("*") if p.is_file() and p.name != "session.json" and p.suffix.lower() in SUPPORTED):
-        data = {"relative_path": str(item.relative_to(path)), "size_bytes": item.stat().st_size, "content_type": mimetypes.guess_type(item.name)[0] or "application/octet-stream"}
-        if include_checksum: data["sha256"] = checksum(item)
+        try:
+            size = item.stat().st_size
+            content_type = mimetypes.guess_type(item.name)[0] or "application/octet-stream"
+        except FileNotFoundError:
+            # A manifest scan must not fail because a transient file vanished
+            # while it was being walked.
+            continue
+        data = {"relative_path": str(item.relative_to(path)), "size_bytes": size, "content_type": content_type}
+        if include_checksum:
+            try:
+                data["sha256"] = checksum(item)
+            except FileNotFoundError:
+                continue
         files.append(data)
     errors = [] if files else ["没有找到受支持的数据文件"]
     result = {"root": str(path), "file_count": len(files), "size_bytes": sum(x["size_bytes"] for x in files), "files": files, "validation": {"status": "scanned" if not errors else "invalid", "errors": errors}}

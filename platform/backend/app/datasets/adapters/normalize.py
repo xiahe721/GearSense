@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import math
 import re
+import shutil
 import tempfile
 import zipfile
 from collections import Counter
@@ -77,6 +78,9 @@ def build_normalized_dataset(source: Path, output: Path, mapping: dict[str, Any]
     channel_names: list[str] = []
     source_shapes: list[dict[str, Any]] = []
     expected_channels: int | None = None
+    # Zip members are extracted beside the output, never inside it: a transient
+    # file in the package would be picked up by a manifest scan.
+    scratch = Path(tempfile.mkdtemp(prefix=".import-", dir=output.parent)) if is_zip else None
     for item_number, item in enumerate(candidates):
         if max_files and item_number >= max_files:
             break
@@ -86,7 +90,7 @@ def build_normalized_dataset(source: Path, output: Path, mapping: dict[str, Any]
         if is_zip:
             with zipfile.ZipFile(source) as archive:
                 info = archive.getinfo(relative)
-                with archive.open(info) as incoming, tempfile.NamedTemporaryFile(suffix=Path(relative).suffix, dir=output, delete=False) as temporary:
+                with archive.open(info) as incoming, tempfile.NamedTemporaryFile(suffix=Path(relative).suffix, dir=scratch, delete=False) as temporary:
                     temporary.write(incoming.read())
                     temp_path = Path(temporary.name)
             try:
@@ -159,6 +163,8 @@ def build_normalized_dataset(source: Path, output: Path, mapping: dict[str, Any]
                 })
             else:
                 records.append({"file": output_name, "cls": str(label), "cls_cn": str(label), "start": start, "length": window, "group_id": str(group_id), "sample_rate_hz": sample_rate, **{f"meta_{key}": str(value) for key, value in metadata.items() if key not in {"label", "group"}}})
+    if scratch is not None:
+        shutil.rmtree(scratch, ignore_errors=True)
     if not records:
         raise ValueError("没有生成有效窗口，请检查通道映射、窗口长度和文件内容")
     with (output / "segments.csv").open("w", encoding="utf-8", newline="") as handle:
