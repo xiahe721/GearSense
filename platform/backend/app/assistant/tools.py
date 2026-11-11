@@ -18,6 +18,7 @@ from app.contracts import TrainingPlan, TrainingPlanError, require_consistent
 from app.db.models import User
 from app.errors import DomainError
 from app.services import datasets as datasets_service
+from app.services import imports as imports_service
 from app.services import jobs as jobs_service
 
 DEFAULT_LIMIT = 20
@@ -95,6 +96,110 @@ def suggest_training_plan(db: Session, user: User, version_id: str, task_type: s
     }
 
 
+
+
+MAX_PROBE_FILES = 20
+
+
+def import_probe(db: Session, user: User, upload_id: str) -> dict:
+    """Columns, hints, and filename guesses for an upload session.
+
+    Bounded on purpose: the assistant only needs the shape of the files to
+    choose a mapping, not every row.
+    """
+    probed = imports_service.probe(upload_id, user)
+    return {
+        "file_count": probed.get("file_count"),
+        "files": [
+            {
+                key: item.get(key)
+                for key in (
+                    "file",
+                    "kind",
+                    "size_bytes",
+                    "columns",
+                    "numeric_columns",
+                    "suggested_label",
+                    "suggested_labels",
+                    "suggested_metadata",
+                    "error",
+                )
+                if item.get(key) not in (None, [], "")
+            }
+            for item in (probed.get("files") or [])[:MAX_PROBE_FILES]
+        ],
+        "hints": probed.get("hints") or [],
+    }
+
+
+def propose_import_mapping(
+    db: Session,
+    user: User,
+    upload_id: str,
+    channel_columns: list[str],
+    sample_rate_hz: float,
+    window_length: int = 2048,
+    hop_length: int | None = None,
+    label_column: str | None = None,
+    task_type: str = "single",
+    files: list[str] | None = None,
+    file_labels: dict[str, str] | None = None,
+    channel_roles: dict[str, str] | None = None,
+) -> dict:
+    """Validate a mapping by dry-running it, and return it as a proposal.
+
+    The dry run is the real import pipeline writing to a temporary directory, so
+    a proposal that comes back is one the import would actually accept. Nothing
+    is registered; the caller decides whether to apply it.
+    """
+    if task_type not in {"single", "multilabel"}:
+        raise DomainError(422, f"未知的任务类型: {task_type}", code="TASK_TYPE_UNKNOWN", field="task_type")
+    if not channel_columns:
+        raise DomainError(422, "至少需要一个通道列", code="CHANNEL_COLUMNS_REQUIRED", field="channel_columns")
+    mapping: dict[str, Any] = {
+        "channel_columns": list(channel_columns),
+        "sample_rate_hz": float(sample_rate_hz),
+        "window_length": int(window_length),
+        "hop_length": int(hop_length or window_length),
+        "task_type": task_type,
+    }
+    if label_column:
+        mapping["label_column"] = label_column
+    if files:
+        mapping["files"] = list(files)
+    if file_labels:
+        mapping["file_labels"] = dict(file_labels)
+    if channel_roles:
+        mapping["channel_metadata"] = {channel: {"role": role} for channel, role in channel_roles.items()}
+
+    preview = imports_service.preview(
+        upload_id,
+        {"mapping": {**mapping, "preview_only": True, "preview_max_samples": 65536, "preview_max_files": 12}},
+        user,
+    )
+    overview = preview.get("overview") or {}
+    return {
+        "upload_id": upload_id,
+        "mapping": mapping,
+        "file_labels": dict(file_labels or {}),
+        "channel_roles": dict(channel_roles or {}),
+        "preview": {
+            "segments": overview.get("segment_count"),
+            "files": overview.get("file_count"),
+            "channels": overview.get("channel_count"),
+            "classes": overview.get("classes") or [],
+            "window": overview.get("window"),
+            "sample_rate_hz": overview.get("sample_rate_hz"),
+            "duration_s": overview.get("duration_s"),
+            "sampled": True,
+        },
+        "notes": [
+            "预览使用前 12 个文件和 65536 个采样点，实际导入会处理全部数据",
+            "这只是提议：应用后仍由导入向导提交",
+        ],
+    }
+
+
 TOOLS: dict[str, Callable[..., dict]] = {
     "list_datasets": list_datasets,
     "dataset_card": dataset_card,
@@ -102,6 +207,8 @@ TOOLS: dict[str, Callable[..., dict]] = {
     "list_jobs": list_jobs,
     "job_card": job_card,
     "suggest_training_plan": suggest_training_plan,
+    "import_probe": import_probe,
+    "propose_import_mapping": propose_import_mapping,
 }
 
 

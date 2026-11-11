@@ -18,7 +18,6 @@ from app.assistant.agent import AssistantDeps, build_agent
 from app.assistant.config import AssistantConfig
 from app.assistant.stream import turn
 from app.assistant.tools import invoke
-from app.config import settings
 from app.db.models import DatasetVersion, User
 from app.db.session import Base
 from app.errors import DomainError
@@ -166,6 +165,83 @@ class ToolGatewayTests(AssistantTestCase):
             self.assertEqual(db.query(Job).count(), 0)
 
 
+class ImportCopilotTests(AssistantTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.data_root = Path(tempfile.mkdtemp())
+        self.patch_data = patch(
+            "app.services.imports.settings",
+            type("S", (), {"data_root": self.data_root})(),
+        )
+        self.patch_data.start()
+        self.upload_id = "upload-1"
+        self.csv = self.data_root / "demo.csv"
+        with self.csv.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(["t", "a", "b", "label"])
+            for row in range(4096):
+                writer.writerow([row / 5120, 0.1 + row / 1e5, 0.2 - row / 1e5, "inner" if row < 2048 else "outer"])
+        session = self.data_root / "uploads" / self.upload_id
+        session.mkdir(parents=True)
+        (session / "session.json").write_text(
+            json.dumps({"mode": "filesystem", "path": str(self.csv), "owner_id": self.user_id, "filename": "demo.csv"}),
+            encoding="utf-8",
+        )
+
+    def tearDown(self) -> None:
+        self.patch_data.stop()
+        super().tearDown()
+
+    def test_probe_lists_columns_and_numeric_channels(self) -> None:
+        result = invoke(self.user_id, "import_probe", {"upload_id": self.upload_id})
+        self.assertTrue(result["ok"], result)
+        probe = result["data"]
+        self.assertEqual(probe["file_count"], 1)
+        first = probe["files"][0]
+        self.assertEqual(first["columns"], ["t", "a", "b", "label"])
+        self.assertIn("a", first["numeric_columns"])
+        self.assertNotIn("label", first["numeric_columns"])
+
+    def test_proposal_is_dry_run_and_returns_counts(self) -> None:
+        result = invoke(
+            self.user_id,
+            "propose_import_mapping",
+            {
+                "upload_id": self.upload_id,
+                "channel_columns": ["a", "b"],
+                "sample_rate_hz": 5120,
+                "window_length": 1024,
+                "hop_length": 1024,
+                "label_column": "label",
+            },
+        )
+        self.assertTrue(result["ok"], result)
+        proposal = result["data"]
+        self.assertEqual(proposal["mapping"]["channel_columns"], ["a", "b"])
+        self.assertEqual(proposal["mapping"]["sample_rate_hz"], 5120.0)
+        self.assertEqual(proposal["preview"]["segments"], 4)
+        self.assertEqual([item["id"] for item in proposal["preview"]["classes"]], ["inner", "outer"])
+
+    def test_invalid_mapping_comes_back_as_a_tool_error(self) -> None:
+        result = invoke(
+            self.user_id,
+            "propose_import_mapping",
+            {
+                "upload_id": self.upload_id,
+                "channel_columns": ["not_a_column"],
+                "sample_rate_hz": 5120,
+                "window_length": 1024,
+            },
+        )
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"]["code"], "IMPORT_MAPPING_INVALID")
+
+    def test_unknown_upload_is_a_tool_error(self) -> None:
+        result = invoke(self.user_id, "propose_import_mapping", {"upload_id": "missing", "channel_columns": ["a"], "sample_rate_hz": 5120})
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"]["code"], "UPLOAD_SESSION_MISSING")
+
+
 class ScriptedAgentTests(AssistantTestCase):
     def test_agent_calls_the_dataset_tool_and_quotes_real_numbers(self) -> None:
         version_id = self.add_dataset(Path(tempfile.mkdtemp()))
@@ -236,6 +312,37 @@ class StreamTests(AssistantTestCase):
         done = dict(events)["done"]
         self.assertFalse(done["tools"][0]["ok"])
         self.assertIn("调用失败", done["message"])
+
+
+class ImportStreamTests(ImportCopilotTests):
+    def collect_import(self, message: str = "帮我推断字段映射") -> list[tuple[str, dict]]:
+        agent = build_agent(MOCK)
+        deps = AssistantDeps(self.user_id, "researcher", upload_id=self.upload_id)
+
+        async def run():
+            events = []
+            async for chunk in turn(agent, deps, message):
+                lines = chunk.strip().splitlines()
+                events.append((lines[0].removeprefix("event: "), json.loads(lines[1].removeprefix("data: "))))
+            return events
+
+        return asyncio.run(run())
+
+    def test_mock_walks_probe_then_proposal(self) -> None:
+        events = self.collect_import()
+        names = [name for name, _ in events]
+        calls = [data["name"] for name, data in events if name == "tool_call"]
+        self.assertEqual(calls[:2], ["import_probe", "propose_import_mapping"])
+        self.assertIn("proposal", names)
+        self.assertEqual(names[-1], "done")
+
+    def test_proposal_event_carries_the_mapping(self) -> None:
+        events = self.collect_import()
+        proposal = dict(events)["proposal"]["proposal"]
+        self.assertEqual(proposal["mapping"]["channel_columns"], ["a", "b"])
+        self.assertEqual(proposal["mapping"]["sample_rate_hz"], 12800.0)
+        self.assertGreaterEqual(proposal["preview"]["segments"], 1)
+        self.assertEqual(proposal["upload_id"], self.upload_id)
 
 
 class AssistantEndpointTests(unittest.TestCase):

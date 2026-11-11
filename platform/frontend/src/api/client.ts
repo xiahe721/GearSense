@@ -287,18 +287,44 @@ export function verifyAssistant() {
   return request<{ ok: boolean; message: string }>("/api/v1/admin/assistant/verify", { method: "POST" });
 }
 export type AssistantStatus = { enabled: boolean; model: string | null; source: string; offline: boolean };
+export type ImportProposal = {
+  upload_id: string;
+  mapping: {
+    channel_columns: string[];
+    sample_rate_hz: number;
+    window_length: number;
+    hop_length: number;
+    task_type: string;
+    label_column?: string | null;
+    channel_metadata?: Record<string, { role?: string }>;
+  };
+  file_labels: Record<string, string>;
+  channel_roles: Record<string, string>;
+  preview: {
+    segments: number | null;
+    files: number | null;
+    channels: number | null;
+    classes: Array<{ id: string; name: string; segments: number }>;
+    window: number | null;
+    sample_rate_hz: number | null;
+    duration_s: number | null;
+    sampled: boolean;
+  };
+  notes: string[];
+};
 export type AssistantEvent =
-  | { type: "start"; scope: { dataset_version_id: string | null; job_id: string | null } }
+  | { type: "start"; scope: { dataset_version_id: string | null; job_id: string | null; upload_id: string | null } }
   | { type: "tool_call"; name: string; arguments: Record<string, unknown> }
   | { type: "tool_result"; name: string; ok: boolean; error: string | null }
   | { type: "text"; delta: string }
+  | { type: "proposal"; proposal: ImportProposal }
   | { type: "done"; message: string; tools: Array<{ name: string; ok: boolean | null }> }
   | { type: "error"; code: string; message: string };
 export function assistantStatus() {
   return request<AssistantStatus>("/api/v1/assistant/status");
 }
 export async function streamAssistantMessage(
-  payload: { message: string; dataset_version_id?: string; job_id?: string },
+  payload: { message: string; dataset_version_id?: string; job_id?: string; upload_id?: string },
   onEvent: (event: AssistantEvent) => void,
   signal?: AbortSignal,
 ) {

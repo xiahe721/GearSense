@@ -83,8 +83,16 @@ production ignores. `PUT` without `api_key` keeps the stored key, and
 `POST /admin/assistant/verify` reports whether the current configuration works
 with the provider message sanitized.
 
-This is still a spike: no sessions, no stored proposals, and no writes. Those
-arrive with the import and training copilots.
+The import copilot uses two tools: `import_probe` returns the bounded file and
+column summary of an upload session, and `propose_import_mapping` submits a
+candidate mapping that is immediately dry-run through the real import pipeline
+(temporary directory, nothing registered). A successful proposal is streamed as
+a `proposal` event, rendered as a card, and applied to the existing import
+wizard; the user still submits through the normal `complete` endpoint. A failed
+dry run comes back as a tool error with its code, which the model can correct
+against.
+
+This is still a spike: no sessions, no stored proposals, and no writes.
 
 ## Configuration
 

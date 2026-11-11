@@ -1881,3 +1881,35 @@ mdui-button-icon[classname~="mobile-drawer-close"] {
   color: rgb(var(--mdui-color-primary));
   outline: none;
 }
+
+.assistant-proposal {
+  display: grid;
+  gap: var(--gs-space-2);
+  margin-bottom: var(--gs-space-2);
+  padding: var(--gs-space-3);
+  border: 1px solid rgb(var(--mdui-color-outline-variant));
+  border-radius: var(--mdui-shape-corner-small);
+  background: rgb(var(--mdui-color-surface-container-lowest));
+  font-size: 0.85rem;
+}
+.assistant-proposal dl {
+  display: grid;
+  gap: var(--gs-space-1);
+  margin: 0;
+}
+.assistant-proposal dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--gs-space-3);
+}
+.assistant-proposal dt {
+  color: rgb(var(--mdui-color-on-surface-variant));
+}
+.assistant-proposal dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.assistant-proposal mdui-button {
+  justify-self: start;
+}

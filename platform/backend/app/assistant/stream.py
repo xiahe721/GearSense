@@ -41,7 +41,16 @@ def _tool_args(part: Any) -> dict:
 async def turn(agent, deps: AssistantDeps, message: str) -> AsyncIterator[str]:
     """Run one turn and yield it as server-sent events."""
     tools: list[dict] = []
-    yield event("start", {"scope": {"dataset_version_id": deps.dataset_version_id, "job_id": deps.job_id}})
+    yield event(
+        "start",
+        {
+            "scope": {
+                "dataset_version_id": deps.dataset_version_id,
+                "job_id": deps.job_id,
+                "upload_id": deps.upload_id,
+            }
+        },
+    )
     try:
         async with agent.run_stream_events(message, deps=deps, usage_limits=usage_limits()) as stream:
             async for item in stream:
@@ -61,6 +70,8 @@ async def turn(agent, deps: AssistantDeps, message: str) -> AsyncIterator[str]:
                             "error": (payload.get("error") or {}).get("message") if not ok else None,
                         },
                     )
+                    if ok and item.part.tool_name == "propose_import_mapping":
+                        yield event("proposal", {"proposal": payload.get("data") or {}})
                 elif isinstance(item, PartStartEvent) and isinstance(item.part, TextPart):
                     if item.part.content:
                         yield event("text", {"delta": item.part.content})

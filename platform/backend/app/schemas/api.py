@@ -43,6 +43,7 @@ class AssistantMessageRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     dataset_version_id: str | None = None
     job_id: str | None = None
+    upload_id: str | None = None
 class ModelRegisterRequest(BaseModel): name: str; version: str = "1"; job_id: str; metadata: dict[str, Any] = Field(default_factory=dict)
 class PredictionRequest(BaseModel):
     model_id: str

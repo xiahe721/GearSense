@@ -45,6 +45,7 @@ async def send_message(
         role=user.role,
         dataset_version_id=payload.dataset_version_id,
         job_id=payload.job_id,
+        upload_id=payload.upload_id,
     )
     return StreamingResponse(
         turn(build_agent(config), deps, payload.message),

@@ -1,4 +1,4 @@
-import { createElement, useEffect, useRef, useState } from "react";
+import { createElement, useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -31,6 +31,7 @@ import {
   jobInsights,
   RunInsights,
   FeatureOption,
+  ImportProposal,
   DatasetSegment,
   DatasetSegments,
   DatasetProbe,
@@ -232,9 +233,23 @@ function qualityLabel(status: "ok" | "warning" | "error") {
 
 type AssistantTurn =
   | { role: "user"; text: string }
-  | { role: "assistant"; text: string; tools: Array<{ name: string; ok: boolean | null }>; error?: string };
+  | {
+      role: "assistant";
+      text: string;
+      tools: Array<{ name: string; ok: boolean | null }>;
+      proposal?: ImportProposal;
+      error?: string;
+    };
 
-function AssistantPanel({ scope, suggestions }: { scope: { dataset?: string; job?: string }; suggestions: string[] }) {
+function AssistantPanel({
+  scope,
+  suggestions,
+  onApplyProposal,
+}: {
+  scope: { dataset?: string; job?: string; upload?: string };
+  suggestions: string[];
+  onApplyProposal?: (proposal: ImportProposal) => void;
+}) {
   const status = useQuery({ queryKey: ["assistant-status"], queryFn: assistantStatus, staleTime: 60_000 });
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
@@ -272,6 +287,8 @@ function AssistantPanel({ scope, suggestions }: { scope: { dataset?: string; job
         next[next.length - 1] = { ...last, tools };
       } else if (event.type === "text") {
         next[next.length - 1] = { ...last, text: last.text + event.delta };
+      } else if (event.type === "proposal") {
+        next[next.length - 1] = { ...last, proposal: event.proposal };
       } else if (event.type === "done") {
         next[next.length - 1] = { ...last, text: event.message || last.text, tools: event.tools };
       } else if (event.type === "error") {
@@ -289,7 +306,7 @@ function AssistantPanel({ scope, suggestions }: { scope: { dataset?: string; job
     setTurns((current) => [...current, { role: "user", text }, { role: "assistant", text: "", tools: [] }]);
     try {
       await streamAssistantMessage(
-        { message: text, dataset_version_id: scope.dataset, job_id: scope.job },
+        { message: text, dataset_version_id: scope.dataset, job_id: scope.job, upload_id: scope.upload },
         apply,
       );
     } catch (error) {
@@ -322,7 +339,7 @@ function AssistantPanel({ scope, suggestions }: { scope: { dataset?: string; job
             <div>
               <strong>数据分析助手</strong>
               <small>
-                {scope.dataset ? "当前数据集" : scope.job ? "当前任务" : "未指定上下文"}
+                {scope.upload ? "当前导入" : scope.dataset ? "当前数据集" : scope.job ? "当前任务" : "未指定上下文"}
                 {status.data.offline ? " · 离线模拟" : ""}
               </small>
             </div>
@@ -366,6 +383,24 @@ function AssistantPanel({ scope, suggestions }: { scope: { dataset?: string; job
                         </li>
                       ))}
                     </ul>
+                  )}
+                  {turn.proposal && (
+                    <div className="assistant-proposal">
+                      <b>字段映射建议</b>
+                      <dl>
+                        <div><dt>通道</dt><dd>{(turn.proposal.mapping.channel_columns ?? []).join("、") || "—"}</dd></div>
+                        <div><dt>标签列</dt><dd>{turn.proposal.mapping.label_column || "—"}</dd></div>
+                        <div><dt>采样率</dt><dd>{turn.proposal.mapping.sample_rate_hz} Hz</dd></div>
+                        <div><dt>窗口</dt><dd>{turn.proposal.mapping.window_length}</dd></div>
+                        <div><dt>预计片段</dt><dd>{turn.proposal.preview.segments ?? "—"}</dd></div>
+                        <div><dt>类别</dt><dd>{(turn.proposal.preview.classes ?? []).map((item) => item.name).join("、") || "—"}</dd></div>
+                      </dl>
+                      {onApplyProposal && turn.proposal.upload_id === scope.upload && (
+                        <mdui-button variant="tonal" className="compact" onClick={() => onApplyProposal(turn.proposal!)}>
+                          应用到导入表单
+                        </mdui-button>
+                      )}
+                    </div>
                   )}
                   {turn.text && <p>{turn.text}</p>}
                   {turn.error && <p className="assistant-error">{turn.error}</p>}
@@ -571,6 +606,10 @@ function App() {
     return raw ? JSON.parse(raw) : null;
   });
   const [importDraftActive, setImportDraftActive] = useState(false);
+  const [assistantUpload, setAssistantUpload] = useState<string | null>(null);
+  const [assistantProposal, setAssistantProposal] = useState<ImportProposal | null>(null);
+  const applyProposal = useCallback((proposal: ImportProposal) => setAssistantProposal(proposal), []);
+  const clearProposal = useCallback(() => setAssistantProposal(null), []);
   const routePage = routeToPage(location.pathname);
   const page: Page = user && (
     (routePage === "admin" && user.role !== "admin") ||
@@ -581,8 +620,11 @@ function App() {
   const assistantParams = new URLSearchParams(location.search);
   const assistantDataset = assistantParams.get("dataset") ?? undefined;
   const assistantJob = assistantParams.get("job") ?? undefined;
+  const assistantVisible = ASSISTANT_PAGES.has(page) || (page === "dataset-import" && Boolean(assistantUpload));
   const assistantSuggestions =
-    page === "jobs"
+    page === "dataset-import"
+      ? ["帮我推断字段映射", "哪些列适合作为通道？"]
+      : page === "jobs"
       ? assistantJob
         ? ["这次结果为什么不好？", "最严重的诊断问题是什么？"]
         : ["有哪些数据集？"]
@@ -938,7 +980,17 @@ function App() {
           if (Object.keys(selection.metadata).length) params.set("meta", JSON.stringify(selection.metadata));
           navigate(`/workflow?${params.toString()}`);
         }} />}
-        {page === "dataset-import" && <DatasetImportWizard user={user} onBack={() => setPage("datasets")} onComplete={() => { setImportDraftActive(false); setPage("datasets", true); }} onDirtyChange={setImportDraftActive} />}
+        {page === "dataset-import" && (
+          <DatasetImportWizard
+            user={user}
+            onBack={() => setPage("datasets")}
+            onComplete={() => { setImportDraftActive(false); setPage("datasets", true); }}
+            onDirtyChange={setImportDraftActive}
+            onUploadChange={setAssistantUpload}
+            appliedProposal={assistantProposal}
+            onProposalApplied={clearProposal}
+          />
+        )}
         {page === "workflow" && (
           <Workflow onSubmitted={() => setPage("jobs")} />
         )}
@@ -949,10 +1001,11 @@ function App() {
         {page === "admin" && <Admin />}
       </mdui-layout-main>
     </mdui-layout>
-      {ASSISTANT_PAGES.has(page) && (
+      {assistantVisible && (
         <AssistantPanel
-          scope={{ dataset: assistantDataset, job: assistantJob }}
+          scope={{ dataset: assistantDataset, job: assistantJob, upload: assistantUpload ?? undefined }}
           suggestions={assistantSuggestions}
+          onApplyProposal={page === "dataset-import" ? applyProposal : undefined}
         />
       )}
       </div>
@@ -1120,7 +1173,23 @@ function Datasets({ user, onImport, onTrain }: { user: User; onImport: () => voi
   );
 }
 
-function DatasetImportWizard({ user, onBack, onComplete, onDirtyChange }: { user: User; onBack: () => void; onComplete: () => void; onDirtyChange: (dirty: boolean) => void }) {
+function DatasetImportWizard({
+  user,
+  onBack,
+  onComplete,
+  onDirtyChange,
+  onUploadChange,
+  appliedProposal,
+  onProposalApplied,
+}: {
+  user: User;
+  onBack: () => void;
+  onComplete: () => void;
+  onDirtyChange: (dirty: boolean) => void;
+  onUploadChange: (uploadId: string | null) => void;
+  appliedProposal: ImportProposal | null;
+  onProposalApplied: () => void;
+}) {
   const [mode, setMode] = useState<"mounted" | "upload">("upload");
   const [name, setName] = useState("");
   const [datasetId, setDatasetId] = useState("");
@@ -1152,6 +1221,10 @@ function DatasetImportWizard({ user, onBack, onComplete, onDirtyChange }: { user
   useEffect(() => {
     onDirtyChange(draftActive);
   }, [draftActive, onDirtyChange]);
+  useEffect(() => {
+    onUploadChange(uploadId || null);
+    return () => onUploadChange(null);
+  }, [uploadId, onUploadChange]);
   useEffect(() => {
     if (!draftActive) return;
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -1214,6 +1287,42 @@ function DatasetImportWizard({ user, onBack, onComplete, onDirtyChange }: { user
     setStep(2);
     return { uploadId: session.upload_id, probe: result };
   }
+  useEffect(() => {
+    if (!appliedProposal) return;
+    const proposed = appliedProposal.mapping;
+    setTaskType(proposed.task_type === "multilabel" ? "multilabel" : "single");
+    setMapping((current) => ({
+      ...current,
+      task_type: proposed.task_type,
+      channel_columns: proposed.channel_columns ?? [],
+      label_column: proposed.label_column ?? "",
+      sample_rate_hz: proposed.sample_rate_hz ?? current.sample_rate_hz,
+      window_length: proposed.window_length ?? current.window_length,
+      hop_length: proposed.hop_length ?? current.hop_length,
+    }));
+    if (Object.keys(appliedProposal.file_labels ?? {}).length) {
+      setFileMetadata((current) => {
+        const next = { ...current };
+        for (const [name, label] of Object.entries(appliedProposal.file_labels)) {
+          next[name] = { ...(next[name] ?? {}), label };
+        }
+        return next;
+      });
+    }
+    if (Object.keys(appliedProposal.channel_roles ?? {}).length) {
+      setChannelMetadata((current) => {
+        const next = { ...current };
+        for (const [column, role] of Object.entries(appliedProposal.channel_roles)) {
+          next[column] = { ...(next[column] ?? {}), role };
+        }
+        return next;
+      });
+    }
+    setMessage("已应用助手建议的映射，请核对后再继续。");
+    setStep(2);
+    onProposalApplied();
+  }, [appliedProposal, onProposalApplied]);
+
   function configuredMapping() {
     const currentFiles = selectedFiles.length ? selectedFiles : allFiles.map((item) => item.file);
     let result: Record<string, any> = { ...mapping, task_type: taskType, files: currentFiles, file_metadata: fileMetadata, channel_metadata: channelMetadata };
