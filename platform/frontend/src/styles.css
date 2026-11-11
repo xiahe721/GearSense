@@ -1913,3 +1913,26 @@ mdui-button-icon[classname~="mobile-drawer-close"] {
 .assistant-proposal mdui-button {
   justify-self: start;
 }
+
+.progress-body {
+  display: flex;
+  align-items: center;
+  gap: var(--gs-space-4);
+  padding-block: var(--gs-space-2);
+  /* The indeterminate ring rotates, and its transformed box would otherwise join
+     the scrollable overflow and toggle the dialog body's scrollbar every frame. */
+  overflow: hidden;
+}
+.progress-elapsed {
+  color: rgb(var(--mdui-color-on-surface-variant));
+  font-variant-numeric: tabular-nums;
+  font-size: var(--mdui-typescale-body-medium-size);
+  line-height: var(--mdui-typescale-body-medium-line-height);
+  letter-spacing: var(--mdui-typescale-body-medium-tracking);
+  font-weight: var(--mdui-typescale-body-medium-weight);
+}
+.progress-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--gs-space-2);
+}

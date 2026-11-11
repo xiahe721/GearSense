@@ -1173,6 +1173,46 @@ function Datasets({ user, onImport, onTrain }: { user: User; onImport: () => voi
   );
 }
 
+function ProgressDialog({
+  open,
+  title,
+  detail,
+  onCancel,
+}: {
+  open: boolean;
+  title: string;
+  detail: string;
+  onCancel: () => void;
+}) {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!open) return;
+    setSeconds(0);
+    const timer = window.setInterval(() => setSeconds((value) => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [open, title]);
+  return (
+    <mdui-dialog
+      open={open}
+      headline={title}
+      description={detail}
+      close-on-esc={false}
+      close-on-overlay-click={false}
+      className="progress-dialog"
+    >
+      <div className="progress-body">
+        <mdui-circular-progress />
+        <span className="progress-elapsed" aria-live="polite">
+          已等待 {seconds} 秒
+        </span>
+      </div>
+      <div slot="action" className="progress-actions">
+        <mdui-button variant="text" onClick={onCancel}>取消等待</mdui-button>
+      </div>
+    </mdui-dialog>
+  );
+}
+
 function DatasetImportWizard({
   user,
   onBack,
@@ -1218,6 +1258,8 @@ function DatasetImportWizard({
   const [step, setStep] = useState(1);
   const [processedPreview, setProcessedPreview] = useState<DatasetPreview | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [waiting, setWaiting] = useState<{ title: string; detail: string } | null>(null);
+  const waitAbort = useRef<AbortController | null>(null);
   const draftActive = Boolean(file || uploadId || probe || processedPreview || name.trim() || datasetId.trim() || path.trim());
   useEffect(() => {
     onDirtyChange(draftActive);
@@ -1324,6 +1366,29 @@ function DatasetImportWizard({
     onProposalApplied();
   }, [appliedProposal, onProposalApplied]);
 
+  async function withProgress<T>(
+    title: string,
+    detail: string,
+    task: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T | null> {
+    const controller = new AbortController();
+    waitAbort.current = controller;
+    setWaiting({ title, detail });
+    setMessage("");
+    try {
+      return await task(controller.signal);
+    } catch (error) {
+      if (controller.signal.aborted) {
+        setMessage("已取消等待。");
+        return null;
+      }
+      throw error;
+    } finally {
+      waitAbort.current = null;
+      setWaiting(null);
+    }
+  }
+
   function configuredMapping() {
     const currentFiles = selectedFiles.length ? selectedFiles : allFiles.map((item) => item.file);
     let result: Record<string, any> = { ...mapping, task_type: taskType, files: currentFiles, file_metadata: fileMetadata, channel_metadata: channelMetadata };
@@ -1336,10 +1401,14 @@ function DatasetImportWizard({
   async function makePreview(advance = true, automatic = false) {
     if (mode === "mounted") { if (advance) setStep(3); return; }
     if (!uploadId || !probe) throw new Error("请先上传并探测数据");
-    if (!automatic) setMessage("正在生成处理预览…");
-    const result = await previewUpload(uploadId, { ...configuredMapping(), preview_only: true, preview_max_samples: 65536, preview_max_files: 12 });
+    const payload = { ...configuredMapping(), preview_only: true, preview_max_samples: 65536, preview_max_files: 12 };
+    const result = automatic
+      ? await previewUpload(uploadId, payload)
+      : await withProgress("正在生成预览", "后端正在按当前映射归一化文件并统计分段，请稍等。", (signal) =>
+          previewUpload(uploadId, payload, signal),
+        );
+    if (!result) return; // the user stopped waiting
     setProcessedPreview(result);
-    if (!automatic) setMessage("");
     if (advance) setStep(3);
   }
   const mappingFingerprint = JSON.stringify({ mapping, selectedFiles, fileMetadata, channelMetadata, advancedMapping });
@@ -1372,12 +1441,16 @@ function DatasetImportWizard({
         const prepared = probe ? { uploadId, probe } : await uploadAndProbe();
         const currentUploadId = prepared.uploadId;
         const configured = configuredMapping();
-        await completeUpload(currentUploadId, {
-          dataset_id: id,
-          version,
-          name,
-          mapping: configured,
-        });
+        const registered = await withProgress(
+          "正在登记数据集",
+          "后端正在写入信号文件、生成清单并登记版本，请不要关闭页面。",
+          (signal) =>
+            completeUpload(currentUploadId, { dataset_id: id, version, name, mapping: configured }, signal),
+        );
+        if (!registered) {
+          setMessage("已停止等待。导入可能仍在后台完成，可稍后在数据总览查看。");
+          return;
+        }
       }
       setMessage("数据集版本已登记");
       setName("");
@@ -1405,6 +1478,12 @@ function DatasetImportWizard({
   }
   return (
     <section className="page">
+      <ProgressDialog
+        open={waiting !== null}
+        title={waiting?.title ?? ""}
+        detail={waiting?.detail ?? ""}
+        onCancel={() => waitAbort.current?.abort()}
+      />
       <div className="heading">
         <div>
           <h2>导入数据集</h2>

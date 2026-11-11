@@ -368,20 +368,22 @@ export async function streamAssistantMessage(
 export async function datasetFeatureOptions(versionId: string) {
   return request<DatasetFeatureOptions>(`/api/v1/datasets/${versionId}/feature-options`);
 }
-export async function previewUpload(uploadId: string, mapping: Record<string, unknown>) {
+export async function previewUpload(uploadId: string, mapping: Record<string, unknown>, signal?: AbortSignal) {
   return request<DatasetPreview>(`/api/v1/datasets/upload-sessions/${uploadId}/preview`, {
     method: "POST",
     body: JSON.stringify({ mapping }),
+    signal,
   });
 }
 export async function completeUpload(
   uploadId: string,
   payload: { dataset_id: string; version: string; name: string; mapping?: Record<string, unknown> },
+  signal?: AbortSignal,
 ) {
   const safePayload = uploadMetadataSchema.parse(payload);
   return request<Dataset>(
     `/api/v1/datasets/upload-sessions/${uploadId}/complete`,
-    { method: "POST", body: JSON.stringify({ ...safePayload, ...(payload.mapping ? { mapping: payload.mapping } : {}) }) },
+    { method: "POST", body: JSON.stringify({ ...safePayload, ...(payload.mapping ? { mapping: payload.mapping } : {}) }), signal },
   );
 }
 import { z } from "zod";
