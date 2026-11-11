@@ -15,6 +15,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.assistant.agent import AssistantDeps, build_agent
+from app.assistant.config import AssistantConfig
 from app.assistant.stream import turn
 from app.assistant.tools import invoke
 from app.config import settings
@@ -22,6 +23,8 @@ from app.db.models import DatasetVersion, User
 from app.db.session import Base
 from app.errors import DomainError
 from app.storage.filesystem import manifest
+
+MOCK = AssistantConfig(provider="mock", model="mock", base_url=None, api_key=None, source="test")
 
 WINDOW = 512
 SAMPLE_RATE = 5120
@@ -166,7 +169,7 @@ class ToolGatewayTests(AssistantTestCase):
 class ScriptedAgentTests(AssistantTestCase):
     def test_agent_calls_the_dataset_tool_and_quotes_real_numbers(self) -> None:
         version_id = self.add_dataset(Path(tempfile.mkdtemp()))
-        agent = build_agent("mock")
+        agent = build_agent(MOCK)
         result = agent.run_sync(
             "这个数据集怎么样？",
             deps=AssistantDeps(self.user_id, "researcher", dataset_version_id=version_id),
@@ -178,7 +181,7 @@ class ScriptedAgentTests(AssistantTestCase):
 
     def test_scope_and_keywords_pick_different_tools(self) -> None:
         version_id = self.add_dataset(Path(tempfile.mkdtemp()))
-        agent = build_agent("mock")
+        agent = build_agent(MOCK)
         capabilities = agent.run_sync(
             "它支持哪些特征模式？",
             deps=AssistantDeps(self.user_id, "researcher", dataset_version_id=version_id),
@@ -188,7 +191,7 @@ class ScriptedAgentTests(AssistantTestCase):
         self.assertIn("数据集版本", listing.output)
 
     def test_tool_failure_is_explained_not_hidden(self) -> None:
-        agent = build_agent("mock")
+        agent = build_agent(MOCK)
         result = agent.run_sync(
             "看看这个数据集",
             deps=AssistantDeps(self.user_id, "researcher", dataset_version_id="missing"),
@@ -198,7 +201,7 @@ class ScriptedAgentTests(AssistantTestCase):
 
 class StreamTests(AssistantTestCase):
     def collect(self, message: str, **scope) -> list[tuple[str, dict]]:
-        agent = build_agent("mock")
+        agent = build_agent(MOCK)
         deps = AssistantDeps(self.user_id, "researcher", **scope)
 
         async def run():
@@ -236,13 +239,49 @@ class StreamTests(AssistantTestCase):
 
 
 class AssistantEndpointTests(unittest.TestCase):
-    def test_status_reports_whether_a_model_is_configured(self) -> None:
+    def setUp(self) -> None:
+        self.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        Base.metadata.create_all(self.engine)
+        self.session_factory = sessionmaker(bind=self.engine)
+        self.patch = patch("app.db.session.SessionLocal", self.session_factory)
+        self.patch.start()
+        from types import SimpleNamespace
+
+        self.patch_env = patch(
+            "app.assistant.config.settings",
+            SimpleNamespace(
+                assistant_model=None,
+                assistant_api_key=None,
+                assistant_base_url=None,
+                environment="development",
+                secret_key="test-secret",
+                secrets_key=None,
+            ),
+        )
+        self.patch_env.start()
+
+    def tearDown(self) -> None:
+        self.patch_env.stop()
+        self.patch.stop()
+        self.engine.dispose()
+
+    def test_status_is_disabled_without_configuration(self) -> None:
         from app.api.v1 import assistant as route
 
-        with patch.object(route, "settings", type("S", (), {"assistant_model": "mock"})()):
-            self.assertTrue(route.status()["enabled"])
-        with patch.object(route, "settings", type("S", (), {"assistant_model": None})()):
-            self.assertFalse(route.status()["enabled"])
+        with self.session_factory() as db:
+            self.assertFalse(route.status(db)["enabled"])
+
+    def test_status_reports_a_database_configuration(self) -> None:
+        from app.api.v1 import assistant as route
+        from app.db.models import AssistantSettings
+
+        with self.session_factory() as db:
+            db.add(AssistantSettings(id="default", provider="mock", model="mock"))
+            db.commit()
+            body = route.status(db)
+        self.assertTrue(body["enabled"])
+        self.assertEqual(body["source"], "database")
+        self.assertTrue(body["offline"])
 
     def test_disabled_assistant_is_a_clear_error(self) -> None:
         from app.api.v1 import assistant as route
@@ -250,9 +289,9 @@ class AssistantEndpointTests(unittest.TestCase):
 
         request = AssistantMessageRequest(message="hi")
         user = type("U", (), {"id": "user-1", "role": "researcher"})()
-        with patch.object(route, "settings", type("S", (), {"assistant_model": None})()):
+        with self.session_factory() as db:
             with self.assertRaises(DomainError) as context:
-                asyncio.run(route.send_message(request, user))
+                asyncio.run(route.send_message(request, user, db))
         self.assertEqual(context.exception.status_code, 503)
         self.assertEqual(context.exception.code, "ASSISTANT_DISABLED")
 

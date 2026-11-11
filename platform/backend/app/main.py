@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlalchemy import select
 
-from app.api.v1 import assistant, auth, datasets, jobs, models, predictions, users, workflows
+from app.api.v1 import admin, assistant, auth, datasets, jobs, models, predictions, users, workflows
 from app.config import settings
 from app.db.models import User
 from app.db.session import SessionLocal, init_db
@@ -45,6 +45,7 @@ for router in (
     models.router,
     predictions.router,
     assistant.router,
+    admin.router,
 ):
     app.include_router(router, prefix="/api/v1")
 

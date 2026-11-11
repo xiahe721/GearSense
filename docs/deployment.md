@@ -49,9 +49,12 @@ MINIO_ROOT_USER=gearsense
 MINIO_ROOT_PASSWORD=replace-with-a-different-random-secret
 A6_SECRET_KEY=replace-with-a-long-random-signing-key
 A6_BOOTSTRAP_ADMIN_PASSWORD=replace-with-the-initial-admin-password
+A6_SECRETS_KEY=replace-with-a-fernet-key
 ```
 
 The sample values above are placeholders, not usable secrets. Set unique strong values before startup. Because the PostgreSQL password is embedded in a database URL, use a URL-safe value or encode reserved characters correctly. Compose currently includes convenience defaults for PostgreSQL, MinIO, token signing, and the first admin password; do not rely on them outside a disposable local environment. Keep `.env` out of version control and use a deployment secret manager for production.
+
+`A6_SECRETS_KEY` encrypts the assistant API key saved from the admin page; generate one with `python -c "import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())"`. Rotating it makes previously saved assistant keys unreadable, so re-enter the key afterwards. The assistant itself is configured from the admin page, not from this file.
 
 The initial administrator username defaults to `admin`. The bootstrap password is applied only when the account is first created. Updating `.env` later does not change the existing account password. The application currently has no self-service password reset flow, so decide on an account recovery procedure before launch.
 

@@ -17,7 +17,11 @@ import {
 } from "recharts";
 import {
   AssistantEvent,
+  assistantConfig,
   assistantStatus,
+  clearAssistantKey,
+  saveAssistantConfig,
+  verifyAssistant,
   completeUpload,
   createUpload,
   Dataset,
@@ -60,6 +64,8 @@ type Page =
   | "predict"
   | "profile"
   | "admin";
+// Pages where the assistant has something useful to say; elsewhere it stays out of the way.
+const ASSISTANT_PAGES = new Set<Page>(["datasets", "workflow", "jobs"]);
 const nav: Array<[Page, string, string]> = [
   ["dashboard", "概览", "dashboard"],
   ["datasets", "数据总览", "storage"],
@@ -228,7 +234,7 @@ type AssistantTurn =
   | { role: "user"; text: string }
   | { role: "assistant"; text: string; tools: Array<{ name: string; ok: boolean | null }>; error?: string };
 
-function AssistantPanel({ scope }: { scope: { dataset?: string; job?: string } }) {
+function AssistantPanel({ scope, suggestions }: { scope: { dataset?: string; job?: string }; suggestions: string[] }) {
   const status = useQuery({ queryKey: ["assistant-status"], queryFn: assistantStatus, staleTime: 60_000 });
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
@@ -240,6 +246,15 @@ function AssistantPanel({ scope }: { scope: { dataset?: string; job?: string } }
     const element = logRef.current;
     if (element) element.scrollTop = element.scrollHeight;
   }, [turns, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [open]);
 
   if (!status.data?.enabled) return null;
 
@@ -266,8 +281,8 @@ function AssistantPanel({ scope }: { scope: { dataset?: string; job?: string } }
     });
   }
 
-  async function send() {
-    const text = input.trim();
+  async function send(value = input) {
+    const text = value.trim();
     if (!text || busy) return;
     setInput("");
     setBusy(true);
@@ -308,7 +323,7 @@ function AssistantPanel({ scope }: { scope: { dataset?: string; job?: string } }
               <strong>数据分析助手</strong>
               <small>
                 {scope.dataset ? "当前数据集" : scope.job ? "当前任务" : "未指定上下文"}
-                {status.data.model === "mock" ? " · 离线模拟" : ""}
+                {status.data.offline ? " · 离线模拟" : ""}
               </small>
             </div>
             <mdui-button variant="text" className="compact" onClick={() => setOpen(false)} aria-label="关闭助手">
@@ -317,9 +332,23 @@ function AssistantPanel({ scope }: { scope: { dataset?: string; job?: string } }
           </header>
           <div className="assistant-log" ref={logRef}>
             {turns.length === 0 && (
-              <p className="assistant-hint">
-                可以问：这个数据集的质量如何？支持哪些特征模式？上次训练为什么准？
-              </p>
+              <div className="assistant-empty">
+                <p className="assistant-hint">
+                  助手只读取数据，不会修改；建议也需要你确认后才会应用。
+                </p>
+                <div className="assistant-suggestions">
+                  {suggestions.map((suggestion) => (
+                    <button
+                      type="button"
+                      key={suggestion}
+                      className="assistant-chip"
+                      onClick={() => void send(suggestion)}
+                    >
+                      {suggestion}
+                    </button>
+                  ))}
+                </div>
+              </div>
             )}
             {turns.map((turn, index) =>
               turn.role === "user" ? (
@@ -549,6 +578,17 @@ function App() {
     (routePage === "dataset-import" && user.role === "viewer")
   ) ? "dashboard" : routePage;
   const pageTitle = nav.find(([id]) => id === page)?.[1] ?? "概览";
+  const assistantParams = new URLSearchParams(location.search);
+  const assistantDataset = assistantParams.get("dataset") ?? undefined;
+  const assistantJob = assistantParams.get("job") ?? undefined;
+  const assistantSuggestions =
+    page === "jobs"
+      ? assistantJob
+        ? ["这次结果为什么不好？", "最严重的诊断问题是什么？"]
+        : ["有哪些数据集？"]
+      : assistantDataset
+        ? ["这个数据集的质量有什么问题？", "它能做什么？", "推荐一个训练配置"]
+        : ["有哪些数据集？"];
   useEffect(() => {
     applyAppearance(appearance.theme, appearance.colorId);
   }, [appearance]);
@@ -909,12 +949,12 @@ function App() {
         {page === "admin" && <Admin />}
       </mdui-layout-main>
     </mdui-layout>
-      <AssistantPanel
-        scope={{
-          dataset: new URLSearchParams(location.search).get("dataset") ?? undefined,
-          job: new URLSearchParams(location.search).get("job") ?? undefined,
-        }}
-      />
+      {ASSISTANT_PAGES.has(page) && (
+        <AssistantPanel
+          scope={{ dataset: assistantDataset, job: assistantJob }}
+          suggestions={assistantSuggestions}
+        />
+      )}
       </div>
     </div>
   );
@@ -3384,6 +3424,139 @@ function Profile({ user }: { user: User }) {
   );
 }
 
+function AssistantSettings() {
+  const config = useQuery({ queryKey: ["assistant-config"], queryFn: assistantConfig });
+  const [provider, setProvider] = useState("openai-compatible");
+  const [model, setModel] = useState("");
+  const [baseUrl, setBaseUrl] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [label, setLabel] = useState("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    if (!config.data || loaded) return;
+    setProvider(config.data.provider);
+    setModel(config.data.model);
+    setBaseUrl(config.data.base_url ?? "");
+    setLabel(config.data.api_key_label ?? "");
+    setLoaded(true);
+  }, [config.data, loaded]);
+
+  async function run(action: () => Promise<string>) {
+    setBusy(true);
+    try {
+      setMessage(await action());
+      setApiKey("");
+      await config.refetch();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "操作失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function save(event: FormEvent) {
+    event.preventDefault();
+    void run(async () => {
+      await saveAssistantConfig({
+        provider,
+        model,
+        base_url: baseUrl.trim() || null,
+        label,
+        ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
+      });
+      return "已保存";
+    });
+  }
+
+  const source = config.data?.source;
+  return (
+    <Panel
+      title="助手模型"
+      action={
+        config.data ? (
+          <span className={`status ${config.data.enabled ? "completed" : "queued"}`}>
+            {source === "database" ? "数据库配置" : source === "environment" ? "环境变量" : "未配置"}
+          </span>
+        ) : undefined
+      }
+    >
+      <form className="form" onSubmit={save}>
+        <label className="native-field">
+          <span>服务类型</span>
+          <select value={provider} onChange={(event) => setProvider(event.target.value)}>
+            <option value="openai-compatible">OpenAI 兼容接口</option>
+            <option value="ollama">本地 Ollama</option>
+            <option value="mock">离线模拟（演示用）</option>
+          </select>
+        </label>
+        <mdui-text-field
+          label="模型名称"
+          variant="outlined"
+          value={model}
+          onInput={(event) => setModel((event.target as HTMLInputElement).value)}
+          required
+        />
+        <mdui-text-field
+          label="接口地址（可选）"
+          variant="outlined"
+          value={baseUrl}
+          onInput={(event) => setBaseUrl((event.target as HTMLInputElement).value)}
+          placeholder="https://api.deepseek.com/v1"
+        />
+        <mdui-text-field
+          label={config.data?.api_key_set ? "API 密钥（留空表示不修改）" : "API 密钥"}
+          variant="outlined"
+          type="password"
+          autocomplete="new-password"
+          value={apiKey}
+          onInput={(event) => setApiKey((event.target as HTMLInputElement).value)}
+        />
+        <mdui-text-field
+          label="密钥备注（可选）"
+          variant="outlined"
+          value={label}
+          onInput={(event) => setLabel((event.target as HTMLInputElement).value)}
+          placeholder="例如：团队 key A"
+        />
+        <div className="inline-controls">
+          <mdui-button type="submit" variant="filled" disabled={busy}>保存配置</mdui-button>
+          <mdui-button
+            type="button"
+            variant="outlined"
+            disabled={busy || !config.data?.enabled}
+            onClick={() => void run(async () => (await verifyAssistant()).message)}
+          >
+            测试连接
+          </mdui-button>
+          {config.data?.api_key_set && (
+            <mdui-button
+              type="button"
+              variant="text"
+              disabled={busy}
+              onClick={() => {
+                if (!window.confirm("确认清除已保存的 API 密钥吗？")) return;
+                void run(async () => {
+                  await clearAssistantKey();
+                  return "密钥已清除";
+                });
+              }}
+            >
+              清除密钥
+            </mdui-button>
+          )}
+        </div>
+        <p className="muted">
+          密钥保存后不会再显示，只能覆盖或清除。{config.data?.api_key_set ? "当前已保存一枚密钥。" : ""}
+          {source === "environment" ? " 当前生效的是环境变量配置，保存后会优先使用数据库配置。" : ""}
+        </p>
+        {message && <Notice tone="info">{message}</Notice>}
+      </form>
+    </Panel>
+  );
+}
+
 function Admin() {
   const users = useQuery({
     queryKey: ["users"],
@@ -3427,7 +3600,7 @@ function Admin() {
       <div className="heading">
         <div>
           <h2>用户与运行管理</h2>
-          <p>管理员可以创建账户、调整角色和停用账户。</p>
+          <p>管理员可以创建账户、调整角色、停用账户，并配置分析助手使用的模型。</p>
         </div>
       </div>
       <div className="grid">
@@ -3519,6 +3692,7 @@ function Admin() {
             ))}
           </div>
         </Panel>
+        <AssistantSettings />
       </div>
     </section>
   );

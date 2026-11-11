@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Any
+from typing import Any, Literal
 from pydantic import BaseModel, Field
 from app.contracts import TrainingPlan
 
@@ -33,6 +33,12 @@ class JobRequest(TrainingPlan):
 
     name: str = "未命名训练"
     workflow_id: str | None = None
+class AssistantConfigRequest(BaseModel):
+    provider: Literal["openai-compatible", "ollama", "mock"] = "openai-compatible"
+    model: str = Field(min_length=1, max_length=120)
+    base_url: str | None = Field(default=None, max_length=300)
+    api_key: str | None = Field(default=None, max_length=400, description="省略表示保留现有密钥；空串表示清除")
+    label: str | None = Field(default=None, max_length=120)
 class AssistantMessageRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     dataset_version_id: str | None = None

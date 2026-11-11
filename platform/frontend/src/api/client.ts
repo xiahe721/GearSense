@@ -253,7 +253,40 @@ export async function datasetInsights(versionId: string) {
 export async function jobInsights(jobId: string) {
   return request<RunInsights>(`/api/v1/jobs/${jobId}/insights`);
 }
-export type AssistantStatus = { enabled: boolean; model: string | null };
+export type AssistantConfigView = {
+  enabled: boolean;
+  source: "database" | "environment" | "none";
+  provider: string;
+  model: string;
+  base_url: string | null;
+  api_key_set: boolean;
+  api_key_label: string | null;
+  updated_at: string | null;
+  providers: string[];
+};
+export type AssistantConfigPayload = {
+  provider: string;
+  model: string;
+  base_url?: string | null;
+  api_key?: string;
+  label?: string | null;
+};
+export function assistantConfig() {
+  return request<AssistantConfigView>("/api/v1/admin/assistant");
+}
+export function saveAssistantConfig(payload: AssistantConfigPayload) {
+  return request<AssistantConfigView>("/api/v1/admin/assistant", {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+export function clearAssistantKey() {
+  return request<AssistantConfigView>("/api/v1/admin/assistant/key", { method: "DELETE" });
+}
+export function verifyAssistant() {
+  return request<{ ok: boolean; message: string }>("/api/v1/admin/assistant/verify", { method: "POST" });
+}
+export type AssistantStatus = { enabled: boolean; model: string | null; source: string; offline: boolean };
 export type AssistantEvent =
   | { type: "start"; scope: { dataset_version_id: string | null; job_id: string | null } }
   | { type: "tool_call"; name: string; arguments: Record<string, unknown> }

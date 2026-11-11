@@ -15,9 +15,12 @@ from typing import Any, Iterator, Sequence
 import anyio
 from pydantic_ai import Agent, RunContext
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
+from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.usage import UsageLimits
 
+from app.assistant.config import OLLAMA_BASE_URL, AssistantConfig
 from app.assistant.tools import invoke
 
 MAX_REQUESTS = 6
@@ -57,10 +60,10 @@ def _instructions(ctx: RunContext[AssistantDeps]) -> str:
     return "\n\n".join(lines)
 
 
-def build_agent(model: str) -> Agent[AssistantDeps, str]:
-    """Build the agent for one provider name."""
+def build_agent(config: AssistantConfig) -> Agent[AssistantDeps, str]:
+    """Build the agent for one resolved configuration."""
     agent: Agent[AssistantDeps, str] = Agent(
-        _resolve_model(model),
+        _resolve_model(config),
         deps_type=AssistantDeps,
         instructions=_instructions,
         retries=1,
@@ -105,8 +108,12 @@ def usage_limits() -> UsageLimits:
     return UsageLimits(request_limit=MAX_REQUESTS)
 
 
-def _resolve_model(model: str):
-    return scripted_model() if model == "mock" else model
+def _resolve_model(config: AssistantConfig):
+    if config.is_mock:
+        return scripted_model()
+    base_url = config.base_url or (OLLAMA_BASE_URL if config.provider == "ollama" else None)
+    api_key = config.api_key or ("ollama" if config.provider == "ollama" else None)
+    return OpenAIChatModel(config.model, provider=OpenAIProvider(base_url=base_url, api_key=api_key))
 
 
 # ---------------------------------------------------------------------------
@@ -185,6 +192,8 @@ def _plan(prompt: str, scope: dict[str, str]) -> list[tuple[str, dict]]:
         return [("dataset_capabilities", {"version_id": dataset})]
     if dataset:
         return [("dataset_card", {"version_id": dataset})]
+    if any(word in prompt for word in ("任务", "运行", "实验")):
+        return [("list_jobs", {})]
     return [("list_datasets", {})]
 
 

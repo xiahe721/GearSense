@@ -73,3 +73,18 @@ class Prediction(Base):
     result: Mapped[dict] = mapped_column(JSON, default=dict)
     owner_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class AssistantSettings(Base):
+    """Single row of assistant model configuration; the key stays encrypted."""
+
+    __tablename__ = "assistant_settings"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default="default")
+    provider: Mapped[str] = mapped_column(String(32), default="openai-compatible")
+    model: Mapped[str] = mapped_column(String(120), default="")
+    base_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    api_key_cipher: Mapped[str | None] = mapped_column(Text, nullable=True)
+    api_key_label: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    api_key_set_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)

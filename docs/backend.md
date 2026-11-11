@@ -74,6 +74,15 @@ agent, six read-only tools, and one event stream.
   same tools by keyword and repeats values from the tool result. It exists for
   demos and tests, not for production.
 
+Model configuration is managed from the admin page and stored in
+`assistant_settings`. The API key is encrypted with `A6_SECRETS_KEY` and is
+**write-only**: `GET /api/v1/admin/assistant` returns `api_key_set` and a label,
+never the value, and `describe` deliberately does not decrypt. Database
+configuration wins; the environment variables are a development fallback that
+production ignores. `PUT` without `api_key` keeps the stored key, and
+`POST /admin/assistant/verify` reports whether the current configuration works
+with the provider message sanitized.
+
 This is still a spike: no sessions, no stored proposals, and no writes. Those
 arrive with the import and training copilots.
 
@@ -89,7 +98,10 @@ arrive with the import and training copilots.
 | `A6_SECRET_KEY` | Signs bearer tokens. | Development-only key; replace before deployment. |
 | `A6_BOOTSTRAP_ADMIN_USERNAME` | Username created during first bootstrap. | `admin`. |
 | `A6_BOOTSTRAP_ADMIN_PASSWORD` | Password used only when bootstrap creates the account. | `change-me`. |
-| `A6_ASSISTANT_MODEL` | Model for the analysis assistant (`mock` for an offline demo, otherwise `provider:model`). | Unset: the assistant is disabled. |
+| `A6_ASSISTANT_MODEL` | Development fallback model (`mock`, or `provider:model`). | Unset: no fallback; production ignores it. |
+| `A6_ASSISTANT_API_KEY`, `A6_ASSISTANT_BASE_URL` | Fallback credentials for the development model. | Unset. |
+| `A6_SECRETS_KEY` | Fernet key that encrypts the assistant API key. | Derived from `A6_SECRET_KEY` in development; required in production. |
+| `A6_ASSISTANT_ALLOWED_HOSTS` | Extra hosts allowed for a custom `base_url`. | Development allows localhost and a few provider hosts. |
 | `A6_OBJECT_STORAGE_URL` | S3-compatible endpoint. | Disabled when unset. |
 | `A6_OBJECT_STORAGE_BUCKET` | Bucket for uploads and model artifacts. | `gearsense`. |
 | `A6_OBJECT_STORAGE_ACCESS_KEY`, `A6_OBJECT_STORAGE_SECRET_KEY` | Object-store credentials. | Object storage stays disabled until configured together with the endpoint. |

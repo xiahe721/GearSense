@@ -1854,3 +1854,30 @@ mdui-button-icon[classname~="mobile-drawer-close"] {
     width: auto;
   }
 }
+
+.assistant-empty {
+  display: grid;
+  gap: var(--gs-space-3);
+}
+.assistant-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gs-space-2);
+}
+.assistant-chip {
+  padding: var(--gs-space-2) var(--gs-space-3);
+  border: 1px solid rgb(var(--mdui-color-outline-variant));
+  border-radius: 999px;
+  background: rgb(var(--mdui-color-surface-container-lowest));
+  color: rgb(var(--mdui-color-on-surface-variant));
+  font: inherit;
+  font-size: 0.82rem;
+  text-align: left;
+  cursor: pointer;
+}
+.assistant-chip:hover,
+.assistant-chip:focus-visible {
+  border-color: rgb(var(--mdui-color-primary));
+  color: rgb(var(--mdui-color-primary));
+  outline: none;
+}
