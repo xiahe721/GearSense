@@ -315,7 +315,10 @@ export type ImportProposal = {
 };
 export type TrainingPlanProposal = {
   kind: "training_plan";
+  source_job_id?: string;
+  name?: string;
   dataset: { version_id: string; segments: number; files: number; classes: number };
+  changes?: Array<{ code: string; field: string; value: string; reason: string }>;
   plan: {
     dataset_version_id: string;
     task_type: "single" | "multilabel";

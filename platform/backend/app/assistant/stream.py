@@ -22,7 +22,7 @@ from pydantic_ai.messages import (
 from app.assistant.agent import AssistantDeps, usage_limits
 
 #: tools whose successful result is a proposal the UI can render and apply
-PROPOSAL_TOOLS = {"propose_import_mapping", "suggest_training_plan"}
+PROPOSAL_TOOLS = {"propose_import_mapping", "suggest_training_plan", "propose_next_experiment"}
 
 
 def event(name: str, payload: dict[str, Any]) -> str:

@@ -100,6 +100,13 @@ training form; submitting still goes through the normal workflow and job
 endpoints. The assistant picks only from what `capabilities` reports available,
 so it cannot suggest a mode the dataset does not support.
 
+`propose_next_experiment` closes the loop: it starts from a finished job's own
+config, asks `app/insights/next.py` which changes the diagnostics justify
+(another model family, holding out whole files, wider features), validates the
+result through the same plan check the job API uses, and returns it with a
+`changes` list naming each field and the reason. Applying it opens the training
+form pre-filled; nothing is queued.
+
 This is still a spike: no sessions, no stored proposals, and no writes.
 
 ## Configuration

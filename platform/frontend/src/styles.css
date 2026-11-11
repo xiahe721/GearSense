@@ -1946,3 +1946,25 @@ mdui-button-icon[classname~="mobile-drawer-close"] {
   font-size: 0.8rem;
   line-height: 1.5;
 }
+
+.assistant-plan-changes {
+  display: grid;
+  gap: var(--gs-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.8rem;
+}
+.assistant-plan-changes li {
+  display: grid;
+  gap: 1px;
+  padding: var(--gs-space-2);
+  border-radius: var(--mdui-shape-corner-extra-small);
+  background: rgb(var(--mdui-color-surface-container));
+}
+.assistant-plan-changes b {
+  font-weight: 500;
+}
+.assistant-plan-changes small {
+  color: rgb(var(--mdui-color-on-surface-variant));
+}

@@ -5,7 +5,8 @@ assistant would quote. Adding insight means adding a rule or a field here, not
 another code path in a route.
 """
 
+from app.insights import next as next_steps
 from app.insights.dataset import dataset_card
 from app.insights.run import run_card
 
-__all__ = ["dataset_card", "run_card"]
+__all__ = ["dataset_card", "next_steps", "run_card"]

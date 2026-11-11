@@ -220,6 +220,80 @@ def propose_import_mapping(
     }
 
 
+
+
+def propose_next_experiment(
+    db: Session,
+    user: User,
+    job_id: str,
+    model_id: str | None = None,
+    feature_mode: str | None = None,
+    split_strategy: str | None = None,
+) -> dict:
+    """A next-run config built from this run's diagnostics.
+
+    Starts from the finished job's own config, applies the deterministic
+    recommendations, lets the caller override a field, and validates the result
+    against the dataset before returning it. Nothing is queued.
+    """
+    from app.insights import next_steps
+    from app.services.jobs import validate_feature_request
+
+    job = jobs_service.owned(db, job_id, user)
+    if job.status != "completed" or not job.result:
+        raise DomainError(409, "只有已完成的任务才能生成下一轮建议", code="JOB_NOT_COMPLETED")
+    card = jobs_service.run_insights(db, job_id, user)
+    config = dict(job.config or {})
+    version_id = str(config.get("dataset_version_id") or "")
+    capabilities = datasets_service.capabilities_for(db, version_id)
+
+    actions = next_steps.recommend(card, capabilities, config)
+    overrides = {
+        field: value
+        for field, value in (
+            ("model_id", model_id),
+            ("feature_mode", feature_mode),
+            ("split_strategy", split_strategy),
+        )
+        if value
+    }
+    updated = {**next_steps.apply_actions(config, actions), **overrides}
+    updated["name"] = f"{config.get('name') or '未命名训练'} · 迭代"
+    actions = [action for action in actions if action["field"] not in overrides]
+
+    validate_feature_request(updated)
+    plan = TrainingPlan.model_validate({**updated, "dataset_version_id": version_id})
+    mode = next((item for item in capabilities["feature_modes"] if item["id"] == plan.feature_mode), None)
+    split = next((item for item in capabilities["split_strategies"] if item["id"] == plan.split_strategy), None)
+    model_id_value = plan.multi_model if plan.task_type == "multilabel" else plan.model_id
+    catalogue = capabilities["multilabel_models"] if plan.task_type == "multilabel" else capabilities["models"]
+    model = next((item for item in catalogue if item["id"] == model_id_value), {"label": model_id_value})
+    return {
+        "kind": "training_plan",
+        "source_job_id": job.id,
+        "name": updated["name"],
+        "dataset": {
+            "version_id": version_id,
+            "segments": capabilities["summary"]["segment_count"],
+            "files": capabilities["summary"]["file_count"],
+            "classes": capabilities["summary"]["class_count"],
+        },
+        "plan": plan.model_dump(),
+        "route": plan.route,
+        "feature_mode": {
+            "id": plan.feature_mode,
+            "label": (mode or {}).get("label", plan.feature_mode),
+            "dimension": (mode or {}).get("dimension"),
+        },
+        "model": {"id": model_id_value, "label": model["label"]},
+        "split": {"id": plan.split_strategy, "label": (split or {}).get("label", plan.split_strategy)},
+        "changes": actions,
+        "requirements": [],
+        "notes": [issue["message"] for issue in card.get("diagnostics") or []],
+        "blocked": [],
+    }
+
+
 TOOLS: dict[str, Callable[..., dict]] = {
     "list_datasets": list_datasets,
     "dataset_card": dataset_card,
@@ -227,6 +301,7 @@ TOOLS: dict[str, Callable[..., dict]] = {
     "list_jobs": list_jobs,
     "job_card": job_card,
     "suggest_training_plan": suggest_training_plan,
+    "propose_next_experiment": propose_next_experiment,
     "import_probe": import_probe,
     "propose_import_mapping": propose_import_mapping,
 }

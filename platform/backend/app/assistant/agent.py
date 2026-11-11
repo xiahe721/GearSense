@@ -35,6 +35,8 @@ SYSTEM_PROMPT = """你是 GearSense 的数据分析助手，帮助用户理解�
 2. 用户问数据集结构、类别分布、质量时调用 dataset_card。
 3. 用户问“能做什么/支持哪些模式/为什么不能用”时调用 dataset_capabilities。
 4. 用户要训练建议时调用 suggest_training_plan，并解释返回的 notes 与 blocked。
+   用户问“下一轮怎么改/还能怎么优化”时，先确认任务已完成，再调用
+   propose_next_experiment，用 changes 逐条说明改了什么、为什么。
 5. 用户问任务结果、指标、误判时调用 job_card。
 6. 用户想推断导入映射时，先调用 import_probe 查看列名与线索，再调用
    propose_import_mapping 提交你的判断。工具会真实跑一次预览；如果返回错误，
@@ -138,6 +140,26 @@ def build_agent(config: AssistantConfig) -> Agent[AssistantDeps, str]:
                 "files": files,
                 "file_labels": file_labels,
                 "channel_roles": channel_roles,
+            },
+        )
+
+    @agent.tool
+    async def propose_next_experiment(
+        ctx: RunContext[AssistantDeps],
+        job_id: str,
+        model_id: str | None = None,
+        feature_mode: str | None = None,
+        split_strategy: str | None = None,
+    ) -> dict:
+        """根据一次已完成训练的诊断，生成下一轮配置建议（只提议，不入队）。"""
+        return await _call(
+            ctx,
+            "propose_next_experiment",
+            {
+                "job_id": job_id,
+                "model_id": model_id,
+                "feature_mode": feature_mode,
+                "split_strategy": split_strategy,
             },
         )
 
@@ -265,6 +287,8 @@ def _plan(prompt: str, scope: dict[str, str], calls: list[str], payload: dict) -
         return []  # one tool is enough for the other questions; answer from its result
     dataset = scope.get("dataset_version_id")
     job = scope.get("job_id")
+    if job and any(word in prompt for word in ("下一轮", "下次", "再训练", "改进", "优化", "迭代")):
+        return [("propose_next_experiment", {"job_id": job})]
     if job and any(word in prompt for word in ("结果", "评估", "指标", "诊断", "误判", "召回")):
         return [("job_card", {"job_id": job})]
     if dataset and any(word in prompt for word in ("建议", "方案", "训练配置", "怎么训练", "模型选择")):
@@ -374,6 +398,12 @@ def _describe(name: str, payload: dict) -> str:
         modes = [item["id"] for item in data.get("feature_modes") or [] if item["available"]]
         splits = [item["id"] for item in data.get("split_strategies") or [] if item["available"]]
         return f"（离线模拟）可用特征模式：{'、'.join(modes) or '无'}；可用切分：{'、'.join(splits) or '无'}。"
+    if name == "propose_next_experiment":
+        changes = data.get("changes") or []
+        if not changes:
+            return "（离线模拟）这次结果没有触发可执行的改动，建议先补充数据再训练。"
+        parts = "；".join(f"{item['field']} → {item['value']}" for item in changes)
+        return f"（离线模拟）下一轮建议：{parts}。"
     if name == "suggest_training_plan":
         plan = data.get("plan") or {}
         return f"（离线模拟）建议方案：{plan.get('feature_mode')} 特征 + {plan.get('model_id') or plan.get('multi_model')}。"

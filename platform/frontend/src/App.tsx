@@ -243,6 +243,13 @@ type AssistantTurn =
       error?: string;
     };
 
+const CHANGE_LABELS: Record<string, string> = {
+  model_id: "模型",
+  multi_model: "多标签模型",
+  feature_mode: "特征模式",
+  split_strategy: "切分方式",
+};
+
 function TrainingPlanCard({
   proposal,
   onApply,
@@ -253,9 +260,10 @@ function TrainingPlanCard({
   canApply: boolean;
 }) {
   const plan = proposal.plan;
+  const changes = proposal.changes ?? [];
   return (
     <div className="assistant-proposal">
-      <b>训练配置建议</b>
+      <b>{proposal.source_job_id ? "下一轮配置建议" : "训练配置建议"}</b>
       <dl>
         <div><dt>数据</dt><dd>{proposal.dataset.segments} 片段 · {proposal.dataset.classes} 类</dd></div>
         <div>
@@ -272,6 +280,17 @@ function TrainingPlanCard({
         <div><dt>模型</dt><dd>{proposal.model.label}</dd></div>
         <div><dt>切分</dt><dd>{proposal.split.label}</dd></div>
       </dl>
+      {changes.length > 0 && (
+        <ul className="assistant-plan-changes">
+          {changes.map((change) => (
+            <li key={change.code}>
+              <b>{CHANGE_LABELS[change.field] ?? change.field}</b>
+              <span>→ {change.value}</span>
+              <small>{change.reason}</small>
+            </li>
+          ))}
+        </ul>
+      )}
       {proposal.notes.length > 0 && (
         <ul className="assistant-plan-notes">
           {proposal.notes.map((note) => <li key={note}>{note}</li>)}
@@ -663,10 +682,6 @@ function App() {
   const [assistantUpload, setAssistantUpload] = useState<string | null>(null);
   const [assistantProposal, setAssistantProposal] = useState<ImportProposal | null>(null);
   const [assistantPlan, setAssistantPlan] = useState<TrainingPlanProposal | null>(null);
-  const applyProposal = useCallback((proposal: Proposal) => {
-    if (proposal.kind === "import_mapping") setAssistantProposal(proposal);
-    else setAssistantPlan(proposal);
-  }, []);
   const clearProposal = useCallback(() => setAssistantProposal(null), []);
   const clearPlan = useCallback(() => setAssistantPlan(null), []);
   const routePage = routeToPage(location.pathname);
@@ -680,12 +695,27 @@ function App() {
   const assistantDataset = assistantParams.get("dataset") ?? undefined;
   const assistantJob = assistantParams.get("job") ?? undefined;
   const assistantVisible = ASSISTANT_PAGES.has(page) || (page === "dataset-import" && Boolean(assistantUpload));
+  const applyProposal = useCallback(
+    (proposal: Proposal) => {
+      if (proposal.kind === "import_mapping") {
+        setAssistantProposal(proposal);
+        return;
+      }
+      setAssistantPlan(proposal);
+      // Applied from a result page: take the user to the form it fills in.
+      if (page !== "workflow") {
+        navigate(`/workflow?dataset=${encodeURIComponent(proposal.plan.dataset_version_id)}`);
+      }
+    },
+    [navigate, page],
+  );
+
   const assistantSuggestions =
     page === "dataset-import"
       ? ["帮我推断字段映射", "哪些列适合作为通道？"]
       : page === "jobs"
       ? assistantJob
-        ? ["这次结果为什么不好？", "最严重的诊断问题是什么？"]
+        ? ["这次结果为什么不好？", "下一轮该怎么改？"]
         : ["有哪些数据集？"]
       : assistantDataset
         ? ["这个数据集的质量有什么问题？", "它能做什么？", "推荐一个训练配置"]
@@ -1068,8 +1098,12 @@ function App() {
         <AssistantPanel
           scope={{ dataset: assistantDataset, job: assistantJob, upload: assistantUpload ?? undefined }}
           suggestions={assistantSuggestions}
-          onApplyProposal={page === "dataset-import" || page === "workflow" ? applyProposal : undefined}
-          applyProposalKind={page === "dataset-import" ? "import_mapping" : page === "workflow" ? "training_plan" : undefined}
+          onApplyProposal={
+            page === "dataset-import" || page === "workflow" || page === "jobs" ? applyProposal : undefined
+          }
+          applyProposalKind={
+            page === "dataset-import" ? "import_mapping" : page === "workflow" || page === "jobs" ? "training_plan" : undefined
+          }
         />
       )}
       </div>
@@ -2179,6 +2213,7 @@ function Workflow({
     setPreprocessing(plan.preprocessing);
     setSplitStrategy(plan.split_strategy);
     setTuneThresholds(plan.tune_thresholds);
+    if (appliedPlan.name) setName(appliedPlan.name);
     setMessage("已应用助手建议的训练配置，请检查后提交。");
     setStep(3);
     onPlanApplied();

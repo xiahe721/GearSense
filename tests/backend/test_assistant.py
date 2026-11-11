@@ -18,7 +18,7 @@ from app.assistant.agent import AssistantDeps, build_agent
 from app.assistant.config import AssistantConfig
 from app.assistant.stream import turn
 from app.assistant.tools import invoke
-from app.db.models import DatasetVersion, User
+from app.db.models import DatasetVersion, Job, User
 from app.db.session import Base
 from app.errors import DomainError
 from app.storage.filesystem import manifest
@@ -277,6 +277,95 @@ class ImportCopilotTests(AssistantTestCase):
         result = invoke(self.user_id, "propose_import_mapping", {"upload_id": "missing", "channel_columns": ["a"], "sample_rate_hz": 5120})
         self.assertFalse(result["ok"])
         self.assertEqual(result["error"]["code"], "UPLOAD_SESSION_MISSING")
+
+
+class NextExperimentTests(AssistantTestCase):
+    def add_job(self, version_id: str, result: dict, *, config: dict | None = None, job_id: str = "job-1") -> str:
+        with self.session_factory() as db:
+            version = db.get(DatasetVersion, version_id)
+            base = {
+                "name": "基线训练",
+                "dataset_version_id": version_id,
+                "dataset_id": version.dataset_id,
+                "dataset_name": version.name,
+                "dataset_manifest": version.manifest,
+                "task_type": "single",
+                "feature_mode": "compact",
+                "split_strategy": "file_temporal",
+                "model_id": "random_forest",
+                "class_filter": [],
+                "group_filter": [],
+                "metadata_filter": {},
+            }
+            db.add(Job(id=job_id, status="completed", config={**base, **(config or {})}, result=result, owner_id=self.user_id))
+            db.commit()
+        return job_id
+
+    def weak_result(self) -> dict:
+        return {
+            "route": "传统机器学习",
+            "model": "随机森林",
+            "classes": ["正常", "故障"],
+            "class_ids": ["normal", "fault"],
+            "feature_mode": "compact",
+            "feature_count": 16,
+            "channels": [0, 1],
+            "metrics": {
+                "accuracy": 0.5,
+                "macro_f1": 0.4,
+                "weighted_f1": 0.4,
+                "cv_macro_f1": 0.9,
+                "recall": [1.0, 0.0],
+                "confusion_matrix": [[10, 0], [6, 0]],
+                "n_train": 20,
+                "n_test": 16,
+            },
+        }
+
+    def test_changes_are_derived_from_the_diagnostics(self) -> None:
+        version_id = self.add_dataset(Path(tempfile.mkdtemp()))
+        job_id = self.add_job(version_id, self.weak_result())
+        result = invoke(self.user_id, "propose_next_experiment", {"job_id": job_id})
+        self.assertTrue(result["ok"], result)
+        proposal = result["data"]
+        self.assertEqual(proposal["kind"], "training_plan")
+        self.assertEqual(proposal["source_job_id"], job_id)
+        codes = [item["code"] for item in proposal["changes"]]
+        self.assertEqual(codes, ["TRY_OTHER_MODEL", "HOLD_OUT_FILES", "WIDER_FEATURES"])
+        self.assertEqual(proposal["plan"]["model_id"], "histgb")
+        self.assertEqual(proposal["plan"]["split_strategy"], "random_grouped")
+        self.assertEqual(proposal["plan"]["feature_mode"], "rich")
+        self.assertTrue(proposal["name"].endswith("迭代"))
+
+    def test_an_override_wins_over_the_recommendation(self) -> None:
+        version_id = self.add_dataset(Path(tempfile.mkdtemp()))
+        job_id = self.add_job(version_id, self.weak_result())
+        result = invoke(self.user_id, "propose_next_experiment", {"job_id": job_id, "model_id": "svm_rbf"})
+        self.assertTrue(result["ok"], result)
+        proposal = result["data"]
+        self.assertEqual(proposal["plan"]["model_id"], "svm_rbf")
+        self.assertNotIn("model_id", [item["field"] for item in proposal["changes"]])
+
+    def test_a_healthy_run_needs_no_changes(self) -> None:
+        version_id = self.add_dataset(Path(tempfile.mkdtemp()))
+        result = self.weak_result() | {
+            "feature_mode": "rich",
+            "metrics": {"accuracy": 0.93, "macro_f1": 0.92, "weighted_f1": 0.92, "cv_macro_f1": 0.94, "recall": [0.9, 0.95], "n_test": 40},
+        }
+        job_id = self.add_job(version_id, result, config={"feature_mode": "rich"})
+        proposal = invoke(self.user_id, "propose_next_experiment", {"job_id": job_id})
+        self.assertTrue(proposal["ok"], proposal)
+        self.assertEqual(proposal["data"]["changes"], [])
+
+    def test_unfinished_job_is_rejected(self) -> None:
+        version_id = self.add_dataset(Path(tempfile.mkdtemp()))
+        job_id = self.add_job(version_id, self.weak_result())
+        with self.session_factory() as db:
+            db.get(Job, job_id).status = "running"
+            db.commit()
+        result = invoke(self.user_id, "propose_next_experiment", {"job_id": job_id})
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"]["code"], "JOB_NOT_COMPLETED")
 
 
 class ScriptedAgentTests(AssistantTestCase):
