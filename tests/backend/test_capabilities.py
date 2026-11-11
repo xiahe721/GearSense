@@ -202,15 +202,16 @@ class CapabilityTests(unittest.TestCase):
 
 class CapabilityServiceTests(unittest.TestCase):
     def setUp(self) -> None:
-        engine = create_engine("sqlite://")
-        Base.metadata.create_all(engine)
-        self.db = sessionmaker(bind=engine)()
+        self.engine = create_engine("sqlite://")
+        Base.metadata.create_all(self.engine)
+        self.db = sessionmaker(bind=self.engine)()
         self.user = User(id="user-1", username="u", password_hash="x", role="researcher")
         self.db.add(self.user)
         self.db.commit()
 
     def tearDown(self) -> None:
         self.db.close()
+        self.engine.dispose()
 
     def add_version(self, data: dict, source: Path) -> DatasetVersion:
         version = DatasetVersion(

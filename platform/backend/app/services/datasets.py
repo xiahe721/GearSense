@@ -24,6 +24,7 @@ from app.config import settings
 from app.db.models import DatasetVersion, Job, User
 from app.datasets.adapters import SUPPORTED_SUFFIXES, inspect_source_file
 from app.errors import DomainError
+from app.insights import dataset_card
 from app.ml.dataset_spec import (
     A6_CHANNEL_NAMES,
     A6_SAMPLE_RATE_HZ,
@@ -137,6 +138,31 @@ def feature_options_for(db: Session, version_id: str) -> dict:
         "channel_count": spec.channel_count,
         "channels": [channel.to_metadata() for channel in spec.channels],
     }
+
+
+def dataset_insights(db: Session, version_id: str) -> dict:
+    """Shape, labels, and quality checks for one dataset version.
+
+    Uses the same segment summary as the dataset page, so counts agree with the
+    table the user sees; falls back to the manifest when no segment table exists.
+    """
+    item = get_version(db, version_id)
+    try:
+        page = segment_page(
+            db,
+            version_id,
+            classes=[],
+            groups=[],
+            split=None,
+            search=None,
+            metadata_filter=None,
+            limit=1,
+            offset=0,
+        )
+        summary = {**page["summary"], "total": page["total"]}
+    except DomainError:
+        summary = None
+    return {"dataset_version_id": item.id, **dataset_card(item.manifest, summary=summary)}
 
 
 def capabilities_for(db: Session, version_id: str) -> dict:

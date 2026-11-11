@@ -199,6 +199,60 @@ export type DatasetFeatureOptions = {
   channel_count: number;
   channels: Array<{ index: number; name: string; role: string; unit: string; source_column: string; label: string }>;
 };
+export type Insight = {
+  code: string;
+  severity: "error" | "warning" | "info";
+  message: string;
+  hint: string | null;
+};
+export type DatasetInsights = {
+  dataset_version_id: string;
+  name: string | null;
+  format: string | null;
+  shape: {
+    files: number;
+    groups: number;
+    segments: number;
+    channels: number;
+    window: number;
+    sample_rate_hz: number | null;
+    duration_s: number;
+  };
+  labels: {
+    task_type: string;
+    classes: Array<{ id: string; name: string; segments: number; share: number }>;
+  };
+  splits: { train: number; gap: number; test: number };
+  channels: Array<{ name?: string; role?: string; unit?: string }>;
+  quality: { status: "ok" | "warning" | "error"; issues: Insight[] };
+};
+export type RunInsights = {
+  job_id: string;
+  status: string;
+  task_type: "single" | "multilabel";
+  route: string | null;
+  dataset: string | null;
+  model: string | null;
+  plan: {
+    feature_mode: string | null;
+    feature_count: number | null;
+    channels: number;
+    preprocessing: string | null;
+    split: string | null;
+  };
+  headline: { label: string; value: number | null; baseline: number | null; delta: number | null };
+  metrics: Record<string, number>;
+  per_class: Array<{ id: string; name: string; recall: number; support?: number }>;
+  confusions: Array<{ expected: string; predicted: string; count: number }>;
+  diagnostics: Insight[];
+  quality: { status: "ok" | "warning" | "error"; issues: Insight[] };
+};
+export async function datasetInsights(versionId: string) {
+  return request<DatasetInsights>(`/api/v1/datasets/${versionId}/insights`);
+}
+export async function jobInsights(jobId: string) {
+  return request<RunInsights>(`/api/v1/jobs/${jobId}/insights`);
+}
 export async function datasetFeatureOptions(versionId: string) {
   return request<DatasetFeatureOptions>(`/api/v1/datasets/${versionId}/feature-options`);
 }

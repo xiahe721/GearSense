@@ -20,6 +20,10 @@ import {
   createUpload,
   Dataset,
   datasetFeatureOptions,
+  datasetInsights,
+  Insight,
+  jobInsights,
+  RunInsights,
   FeatureOption,
   DatasetSegment,
   DatasetSegments,
@@ -190,6 +194,31 @@ function Notice({
       {children}
     </mdui-card>
   );
+}
+
+function InsightList({ issues }: { issues: Insight[] }) {
+  if (!issues.length) {
+    return <div className="insight-empty">未发现需要处理的问题。</div>;
+  }
+  return (
+    <ul className="insight-list">
+      {issues.map((issue, index) => (
+        <li className={`insight-item ${issue.severity}`} key={`${issue.code}-${index}`}>
+          <span className={`insight-badge ${issue.severity}`}>
+            {issue.severity === "error" ? "错误" : issue.severity === "warning" ? "注意" : "提示"}
+          </span>
+          <div className="insight-copy">
+            <span>{issue.message}</span>
+            {issue.hint && <small>{issue.hint}</small>}
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function qualityLabel(status: "ok" | "warning" | "error") {
+  return status === "error" ? "需要注意" : status === "warning" ? "有提示" : "通过";
 }
 
 function RecordActions({
@@ -1271,6 +1300,11 @@ function DatasetDetail({ dataset, canTrain, onTrain }: { dataset: Dataset; canTr
   const activeMetadataFilters = Object.fromEntries(Object.entries(metadataFilters).filter(([, value]) => value));
   const activeMetadataFilterKey = JSON.stringify(activeMetadataFilters);
   if (Object.keys(activeMetadataFilters).length) segmentParams.set("meta", activeMetadataFilterKey);
+  const insights = useQuery({
+    queryKey: ["dataset-insights", dataset.id],
+    queryFn: () => datasetInsights(dataset.id),
+    enabled: Boolean(dataset.id),
+  });
   const segments = useQuery({
     queryKey: ["dataset-segments", dataset.id, classFilters, groupFilters, splitFilter, search, activeMetadataFilterKey, offset],
     queryFn: () => request<DatasetSegments>(`/api/v1/datasets/${dataset.id}/segments?${segmentParams.toString()}`),
@@ -1370,6 +1404,24 @@ function DatasetDetail({ dataset, canTrain, onTrain }: { dataset: Dataset; canTr
           </div>
         </div>
         {canTrain && <div className="dataset-actions"><span className="muted">当前类别、工作条件和元数据筛选将带入训练配置。</span><mdui-button variant="filled" onClick={() => onTrain({ classes: classFilters, groups: groupFilters, metadata: activeMetadataFilters })}>{createElement("mdui-icon-auto-awesome", { slot: "icon" })}使用此组合配置训练</mdui-button></div>}
+      </Panel>
+      <Panel
+        title="数据检查"
+        action={
+          insights.data ? (
+            <span className={`status ${insights.data.quality.status === "error" ? "failed" : insights.data.quality.status === "warning" ? "running" : "completed"}`}>
+              {qualityLabel(insights.data.quality.status)}
+            </span>
+          ) : undefined
+        }
+      >
+        {insights.isLoading ? (
+          <span className="muted">正在检查…</span>
+        ) : insights.data ? (
+          <InsightList issues={insights.data.quality.issues} />
+        ) : (
+          <span className="muted">检查暂不可用。</span>
+        )}
       </Panel>
       <div className="grid eda-chart-grid">
         <Panel title="类别分布">
@@ -2149,6 +2201,13 @@ function Jobs({ user }: { user: User }) {
     setRegisterMessage("");
     setJobActionMessage("");
   }, [location.search]);
+  const insights = useQuery({
+    queryKey: ["job-insights", selected],
+    queryFn: () => jobInsights(selected!),
+    enabled: Boolean(selected),
+    refetchInterval: (query) =>
+      query.state.data && ["queued", "running"].includes(query.state.data.status) ? 2500 : false,
+  });
   const detail = useQuery({
     queryKey: ["job", selected],
     queryFn: () => request<Job>(`/api/v1/jobs/${selected}`),
@@ -2587,6 +2646,27 @@ function Jobs({ user }: { user: User }) {
               <Notice tone="info">此运行未提供评估指标。</Notice>
             )}
           </Panel>
+          {!["queued", "running"].includes(detail.data.status) && (
+            <Panel
+              title="结果诊断"
+              action={
+                insights.data?.headline.delta != null ? (
+                  <span className={`status ${insights.data.headline.delta >= 0 ? "completed" : "queued"}`}>
+                    较上次 {insights.data.headline.delta >= 0 ? "+" : ""}
+                    {insights.data.headline.delta.toFixed(2)}
+                  </span>
+                ) : undefined
+              }
+            >
+              {insights.isLoading ? (
+                <span className="muted">正在诊断…</span>
+              ) : insights.data ? (
+                <InsightList issues={insights.data.diagnostics} />
+              ) : (
+                <span className="muted">诊断暂不可用。</span>
+              )}
+            </Panel>
+          )}
           {metrics && (
             <>
               {isMultilabel ? (

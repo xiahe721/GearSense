@@ -14,6 +14,7 @@ from app.config import settings
 from app.contracts import TrainingPlan, TrainingPlanError, require_consistent
 from app.db.models import DatasetVersion, Job, RegisteredModel, User, Workflow
 from app.errors import DomainError, message_for_validation
+from app.insights import run_card
 from app.jobs.queue import enqueue, event
 from app.ml.dataset_spec import DatasetSpecError, dataset_spec_from_config
 from app.ml.feature_registry import FeatureSelectionError, resolve_channels, resolve_selection
@@ -139,6 +140,31 @@ def retry(job_id: str, db: Session, user: User) -> dict:
     db.refresh(retry)
     enqueue(retry.id)
     return view(retry)
+
+
+def run_insights(db: Session, job_id: str, user: User) -> dict:
+    """Run card for one job, compared with the previous completed run on the same data."""
+    job = owned(db, job_id, user)
+    baseline = None
+    if job.status == "completed":
+        siblings = db.scalars(
+            select(Job)
+            .where(Job.status == "completed", Job.created_at < job.created_at)
+            .order_by(Job.created_at.desc())
+            .limit(50)
+        ).all()
+        dataset_id = (job.config or {}).get("dataset_version_id")
+        task_type = str((job.config or {}).get("task_type") or "single")
+        baseline = next(
+            (
+                other
+                for other in siblings
+                if (other.config or {}).get("dataset_version_id") == dataset_id
+                and str((other.config or {}).get("task_type") or "single") == task_type
+            ),
+            None,
+        )
+    return run_card(job, baseline)
 
 
 def recover_stale_jobs(db: Session, max_age_minutes: int = 15) -> int:

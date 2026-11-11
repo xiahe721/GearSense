@@ -26,6 +26,11 @@ def get_job(job_id: str, user: User = Depends(current_user), db: Session = Depen
     return jobs_service.view(jobs_service.owned(db, job_id, user))
 
 
+@router.get("/{job_id}/insights")
+def job_insights(job_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return jobs_service.run_insights(db, job_id, user)
+
+
 @router.patch("/{job_id}")
 def rename_job(job_id: str, payload: RenameItemRequest, user: User = Depends(require_roles("admin", "researcher")), db: Session = Depends(get_db)):
     return jobs_service.rename(job_id, payload.name, db, user)
@@ -59,6 +64,11 @@ def get_run(job_id: str, user: User = Depends(current_user), db: Session = Depen
 @run_router.post("/{job_id}/cancel")
 def cancel_run(job_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     return jobs_service.cancel(job_id, db, user)
+
+
+@run_router.get("/{job_id}/insights")
+def run_insights(job_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return jobs_service.run_insights(db, job_id, user)
 
 
 @run_router.post("/{job_id}/retry")

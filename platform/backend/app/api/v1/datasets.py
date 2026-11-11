@@ -49,6 +49,11 @@ def detail(version_id: str, user: User = Depends(current_user), db: Session = De
     return datasets_service.detail(db, version_id)
 
 
+@router.get("/{version_id}/insights")
+def dataset_insights(version_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return datasets_service.dataset_insights(db, version_id)
+
+
 @router.get("/{version_id}/capabilities")
 def dataset_capabilities(version_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     return datasets_service.capabilities_for(db, version_id)
