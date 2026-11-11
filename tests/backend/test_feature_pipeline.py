@@ -331,7 +331,7 @@ class TrainingPipelineTests(unittest.TestCase):
                 "preprocessing": "dataset_default",
                 "seed": 0,
             }
-            with patch("app.ml.training.settings", SimpleNamespace(data_root=root / "data")):
+            with patch("app.ml.pipeline.settings", SimpleNamespace(data_root=root / "data")):
                 result = train_ml(config, root / "artifacts", lambda progress, stage: None, threading.Event())
 
                 self.assertEqual(result["feature_mode"], "rich")
