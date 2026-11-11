@@ -1,0 +1,156 @@
+"""Training job use cases: validate, persist, queue, cancel, retry."""
+
+from __future__ import annotations
+
+import shutil
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.db.models import DatasetVersion, Job, RegisteredModel, User, Workflow
+from app.errors import DomainError
+from app.jobs.queue import enqueue, event
+from app.ml.dataset_spec import DatasetSpecError, dataset_spec_from_config
+from app.ml.feature_registry import FeatureSelectionError, resolve_channels, resolve_selection
+from app.ml.multilabel import CANDIDATE_MODELS
+from app.schemas.api import JobRequest
+
+
+def view(job: Job) -> dict:
+    return {"id": job.id, "kind": job.kind, "status": job.status, "progress": job.progress, "stage": job.stage, "config": job.config, "result": job.result, "error": job.error, "cancel_requested": job.cancel_requested, "owner_id": job.owner_id, "created_at": job.created_at, "updated_at": job.updated_at}
+
+
+def validate_feature_request(config: dict) -> None:
+    """Reject unsupported feature requests before a job is queued."""
+    task_type = str(config.get("task_type") or "single").strip().lower()
+    if task_type not in {"single", "multilabel"}:
+        raise DomainError(422, f"未知的训练任务类型: {task_type}", code="TASK_TYPE_UNKNOWN", field="task_type")
+    if task_type == "multilabel" and config.get("multi_model") not in {None, "auto"} | set(CANDIDATE_MODELS):
+        raise DomainError(422, f"未知的复合故障模型: {config.get('multi_model')}", code="MODEL_UNKNOWN", field="multi_model")
+    try:
+        spec = dataset_spec_from_config(config)
+        if config.get("model_id") == "cnn_wavelet":
+            if task_type == "multilabel":
+                raise DomainError(422, "复合故障多标签路线暂不支持小波 CWT + CNN；请选择随机森林、极端随机树、SVM 或自动优化", code="MODEL_INCOMPATIBLE")
+            resolve_channels(spec, config.get("channels"))
+        else:
+            resolve_selection(
+                config.get("feature_mode") or ("compound" if task_type == "multilabel" else "compact"),
+                spec,
+                config.get("feature_groups"),
+                config.get("channels"),
+            )
+    except (DatasetSpecError, FeatureSelectionError) as exc:
+        raise DomainError(422, str(exc), code="FEATURE_SELECTION_INVALID") from exc
+
+
+def list_for(db: Session, user: User) -> list[dict]:
+    query = select(Job).order_by(Job.created_at.desc())
+    if user.role != "admin":
+        query = query.where(Job.owner_id == user.id)
+    return [view(x) for x in db.scalars(query).all()]
+
+
+def owned(db: Session, job_id: str, user: User) -> Job:
+    job = db.get(Job, job_id)
+    if not job or (job.owner_id != user.id and user.role != "admin"):
+        raise DomainError(404, "任务不存在", code="JOB_NOT_FOUND")
+    return job
+
+
+def create(payload: JobRequest, db: Session, user: User) -> dict:
+    dataset = db.get(DatasetVersion, payload.dataset_version_id)
+    if not dataset:
+        raise DomainError(404, "数据集版本不存在", code="DATASET_NOT_FOUND")
+    if payload.workflow_id:
+        workflow = db.get(Workflow, payload.workflow_id)
+        if not workflow or (workflow.owner_id != user.id and user.role != "admin"):
+            raise DomainError(404, "工作流不存在", code="WORKFLOW_NOT_FOUND")
+    config = payload.model_dump()
+    config["dataset_id"] = dataset.dataset_id
+    config["dataset_path"] = dataset.source_uri
+    config["dataset_name"] = dataset.name
+    config["dataset_manifest"] = dataset.manifest
+    validate_feature_request(config)
+    job = Job(id=uuid.uuid4().hex, config=config, owner_id=user.id, stage="排队中")
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    enqueue(job.id)
+    return view(job)
+
+
+def rename(job_id: str, name: str, db: Session, user: User) -> dict:
+    job = owned(db, job_id, user)
+    name = name.strip()
+    if not name:
+        raise DomainError(422, "名称不能为空", code="NAME_REQUIRED", field="name")
+    job.config = {**(job.config or {}), "name": name}
+    db.commit()
+    db.refresh(job)
+    return view(job)
+
+
+def delete(job_id: str, db: Session, user: User) -> dict:
+    job = owned(db, job_id, user)
+    if job.status in {"queued", "running"}:
+        raise DomainError(409, "训练任务仍在运行，无法删除", code="JOB_RUNNING")
+    if db.scalar(select(RegisteredModel.id).where(RegisteredModel.job_id == job_id)):
+        raise DomainError(409, "请先删除该训练任务注册的模型", code="JOB_HAS_MODEL")
+    artifact_root = (settings.data_root / "artifacts" / "runs").resolve()
+    artifact_directory = (artifact_root / job.id).resolve()
+    if artifact_directory.parent != artifact_root:
+        raise DomainError(400, "任务文件路径无效", code="JOB_ARTIFACT_INVALID")
+    db.delete(job)
+    db.commit()
+    if artifact_directory.exists():
+        shutil.rmtree(artifact_directory)
+    return {"id": job_id, "status": "deleted"}
+
+
+def cancel(job_id: str, db: Session, user: User) -> dict:
+    job = owned(db, job_id, user)
+    job.cancel_requested = True
+    event(job_id).set()
+    job.stage = "正在取消"
+    db.commit()
+    return view(job)
+
+
+def retry(job_id: str, db: Session, user: User) -> dict:
+    job = owned(db, job_id, user)
+    if job.status not in {"failed", "cancelled"}:
+        raise DomainError(409, "只有失败或已取消的任务可以重试", code="JOB_NOT_RETRYABLE")
+    config = dict(job.config)
+    config["retry_of"] = job.id
+    retry = Job(id=uuid.uuid4().hex, config=config, owner_id=user.id, stage="排队中")
+    db.add(retry)
+    db.commit()
+    db.refresh(retry)
+    enqueue(retry.id)
+    return view(retry)
+
+
+def recover_stale_jobs(db: Session, max_age_minutes: int = 15) -> int:
+    """Requeue jobs whose worker vanished while they were running."""
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=max_age_minutes)
+    stale = db.scalars(select(Job).where(Job.status.in_(("queued", "running")), Job.updated_at < cutoff)).all()
+    recovered = []
+    for job in stale:
+        job.status = "queued"
+        job.progress = 0
+        job.stage = "重新排队"
+        job.cancel_requested = False
+        recovered.append(job.id)
+    if recovered:
+        db.commit()
+        for job_id in recovered:
+            try:
+                enqueue(job_id)
+            except Exception:
+                # Keep the durable queued state; the next startup can retry it.
+                pass
+    return len(recovered)

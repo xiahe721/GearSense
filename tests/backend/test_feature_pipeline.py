@@ -14,8 +14,8 @@ from unittest.mock import patch
 import numpy as np
 from fastapi import HTTPException
 
-from app.api.v1.datasets import _package_root, _segment_preview
-from app.api.v1.jobs import _validate_feature_request
+from app.services.imports import package_root, segment_preview
+from app.services.jobs import validate_feature_request
 from app.datasets.adapters import build_normalized_dataset
 from app.ml.dataset_spec import (
     A6_SPEC,
@@ -196,11 +196,11 @@ class FeatureSpecTests(unittest.TestCase):
             "dataset_manifest": {"format": "gearsense_normalized_v2", "overview": manifest},
         }
         with self.assertRaises(HTTPException) as context:
-            _validate_feature_request(config)
+            validate_feature_request(config)
         self.assertEqual(context.exception.status_code, 422)
 
         config["feature_mode"] = "rich"
-        _validate_feature_request(config)
+        validate_feature_request(config)
 
 
 class ImportIntegrityTests(unittest.TestCase):
@@ -286,17 +286,17 @@ class ImportIntegrityTests(unittest.TestCase):
         nested = self.root / "extract" / "package"
         (nested / "signals").mkdir(parents=True)
         (nested / "segments.csv").write_text("file,cls,start,length\n", encoding="utf-8")
-        self.assertEqual(_package_root(self.root / "extract"), nested)
+        self.assertEqual(package_root(self.root / "extract"), nested)
 
         flat = self.root / "flat"
         (flat / "signals").mkdir(parents=True)
         (flat / "segments.csv").write_text("file,cls,start,length\n", encoding="utf-8")
-        self.assertEqual(_package_root(flat), flat)
+        self.assertEqual(package_root(flat), flat)
 
     def test_package_preview_uses_package_channel_details(self) -> None:
         package = self.root / "package"
         data = write_dataset(package)
-        preview = _segment_preview(package, data["overview"])
+        preview = segment_preview(package, data["overview"])
         self.assertTrue(preview["head"])
         self.assertEqual(len(preview["signal_stats"]), 8)
         self.assertEqual(preview["signal_stats"][0]["role"], "signal")
@@ -307,7 +307,7 @@ class ImportIntegrityTests(unittest.TestCase):
             (ambiguous / name / "signals").mkdir(parents=True)
             (ambiguous / name / "segments.csv").write_text("file,cls,start,length\n", encoding="utf-8")
         with self.assertRaises(HTTPException) as context:
-            _package_root(ambiguous)
+            package_root(ambiguous)
         self.assertEqual(context.exception.status_code, 400)
 
 

@@ -5,7 +5,7 @@ from app.config import settings
 from app.db.models import Job
 from app.db.session import SessionLocal
 from app.jobs.queue import event
-from app.ml.training import train_cnn, train_ml
+from app.ml.trainers import train
 from app.storage.object_store import enabled as object_storage_enabled, upload_file
 
 def run(job_id: str):
@@ -17,7 +17,7 @@ def run(job_id: str):
         if current and current.cancel_requested: raise RuntimeError("任务已取消")
         if current: current.progress = value; current.stage = stage; current.updated_at = datetime.now(timezone.utc); db.commit()
     try:
-        result = train_cnn(job.config, settings.data_root / "artifacts" / "runs" / job_id, progress, cancel) if job.config.get("model_id") == "cnn_wavelet" else train_ml(job.config, settings.data_root / "artifacts" / "runs" / job_id, progress, cancel)
+        result = train(job.config, settings.data_root / "artifacts" / "runs" / job_id, progress, cancel)
         if object_storage_enabled():
             local_artifact = Path(result["artifact_uri"])
             result["artifact_uri"] = upload_file(local_artifact, f"artifacts/runs/{job_id}/{local_artifact.name}")

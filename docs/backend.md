@@ -29,7 +29,7 @@ SQLAlchemy models in `app/db/models.py` represent users, immutable dataset versi
 
 `A6_DATA_ROOT` is the shared filesystem store for datasets, upload sessions, caches, logs, and training artifacts. `app/storage/filesystem.py` builds dataset manifests and validates mounted import locations against `A6_ALLOWED_IMPORT_ROOTS`. `app/storage/object_store.py` implements the optional S3-compatible adapter used for presigned uploads and model artifacts. Keep storage URIs explicit so filesystem and object-store records can be resolved correctly.
 
-`app/datasets/adapters.py` probes and reads mapped CSV, TXT, Parquet, MATLAB, and NumPy inputs and prepares normalized datasets. Mapped imports require a positive sample rate, reject selected channel columns that do not exist, and reject files whose selected channel count differs from the first file. The generated `segments.csv` writes the union of all `meta_*` columns with empty cells where a file does not define one. The dataset source-file API separately previews JSON text. Keep previews bounded and validate paths and archive members before reading user-provided content.
+`app/datasets/adapters/` probes and reads mapped CSV, TXT, Parquet, MATLAB, and NumPy inputs and prepares normalized datasets. Readers register themselves per suffix in `adapters/readers.py`; the probe, the import service, and the UI file filter read the same registry, so a new format is one reader module plus a registration line. Mapped imports require a positive sample rate, reject selected channel columns that do not exist, and reject files whose selected channel count differs from the first file. The generated `segments.csv` writes the union of all `meta_*` columns with empty cells where a file does not define one. The dataset source-file API separately previews JSON text. Keep previews bounded and validate paths and archive members before reading user-provided content.
 
 ## Training Jobs
 
@@ -49,7 +49,7 @@ The worker stores the resolved `feature_spec` (family, groups, channels, sample 
 
 ### Compound fault route
 
-Setting `task_type = "multilabel"` on a job switches `app/ml/training.py` to the MCC5 route. `app/ml/multilabel.py` owns label parsing, the file-aware train/validation/test split, one binary classifier per fault, validation-only threshold tuning, and multi-label metrics. The compound feature family is registered as `compound` in the feature registry. `app/api/v1/predictions.py` cuts input into non-overlapping windows, averages per-fault scores, and reports the window detection ratio. The single-label route and its artifact format are unchanged; old models remain valid.
+Setting `task_type = "multilabel"` on a job switches the route selected by `app/ml/trainers/route_for`: one module per route (`single_label`, `multilabel`, `cnn`). `app/ml/multilabel.py` owns label parsing, the file-aware train/validation/test split, one binary classifier per fault, validation-only threshold tuning, and multi-label metrics. The compound feature family is registered as `compound` in the feature registry. `app/api/v1/predictions.py` cuts input into non-overlapping windows, averages per-fault scores, and reports the window detection ratio. The single-label route and its artifact format are unchanged; old models remain valid.
 
 ## Configuration
 

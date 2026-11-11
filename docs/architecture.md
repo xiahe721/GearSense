@@ -38,13 +38,23 @@ The production Compose stack uses Nginx to serve the built frontend and proxy AP
 | `platform/frontend/src/appearance.ts` | Theme and color-preset persistence and MDUI initialization. |
 | `platform/frontend/src/styles.css` | Layout rules, responsive behavior, spacing tokens, and component styling. |
 | `platform/backend/app/main.py` | FastAPI construction, startup lifecycle, middleware, router registration, health route, and optional built-frontend mount. |
-| `platform/backend/app/api/v1/` | Versioned HTTP routes and request-to-domain orchestration. |
+| `platform/backend/app/api/v1/` | Versioned HTTP routes: parse the request, enforce access, delegate to one service call. |
+| `platform/backend/app/services/` | Use cases shared by routes, the worker, and future assistant tools. |
+| `platform/backend/app/errors.py` | `DomainError`: an HTTP error that also carries a stable `code`. |
 | `platform/backend/app/schemas/` | Pydantic request and response shapes. |
 | `platform/backend/app/db/` | SQLAlchemy models, sessions, and database setup. |
-| `platform/backend/app/datasets/` and `app/storage/` | File-format adaptation, manifests, filesystem access, and object storage. |
-| `platform/backend/app/ml/` | Dataset specs, feature registry, preprocessing, split construction, training, and inference logic. |
+| `platform/backend/app/datasets/` and `app/storage/` | File-format adapters (one reader per suffix), manifests, filesystem access, and object storage. |
+| `platform/backend/app/ml/` | Dataset specs, feature registry, preprocessing, feature pipeline, and one module per training route. |
 | `platform/backend/app/jobs/` and `platform/worker/` | Queue integration, job execution, and worker process entry point. |
 | `infra/` | Container builds, Compose services, and Nginx routing. |
+
+Backend modules follow one dependency direction: routes → services → domain (`ml/`, `datasets/`, `storage/`) → platform (`db/`, `config.py`). Domain modules never import FastAPI, a database session, or a router, so a use case can also run from the worker, a test, or an experiment.
+
+Three registries are the intended extension points:
+
+- `app/datasets/adapters/readers.py` — a new source format is a reader registered for its suffixes.
+- `app/ml/trainers/` — a new training route is a module exposing `(config, artifact_dir, progress, cancel)` and registered in `TRAINERS`; `app/ml/training.py` re-exports `train_ml` / `train_cnn` as the stable façade.
+- `app/services/` — a new workflow step or assistant tool calls an existing service rather than reimplementing it.
 
 The page views currently live together in `App.tsx`. Keep edits localized to the owning page and shared helpers; extract a component or module when it establishes a useful boundary or removes meaningful duplication. Experiments should call shared ML modules where practical and must not become runtime imports of the deployed application.
 

@@ -1,0 +1,504 @@
+"""Dataset read/write use cases.
+
+Routes stay HTTP-shaped: parse, authorize, call one of these, return the dict.
+Keeping the logic here means the assistant, a CLI, or a test can run the same
+use case without going through FastAPI.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import math
+import shutil
+import uuid
+from collections import Counter
+from pathlib import Path
+
+import numpy as np
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.db.models import DatasetVersion, Job, User
+from app.datasets.adapters import SUPPORTED_SUFFIXES, inspect_source_file
+from app.errors import DomainError
+from app.ml.dataset_spec import (
+    A6_CHANNEL_NAMES,
+    A6_SAMPLE_RATE_HZ,
+    DatasetSpecError,
+    dataset_spec_from_manifest,
+)
+from app.ml.feature_registry import feature_options
+from app.ml.features import CLASS_CN
+from app.ml.training import dataset_root, legacy_dataset, split_rows
+from app.storage.filesystem import manifest
+from app.storage.uri import path_from_uri
+
+
+def view(item: DatasetVersion) -> dict:
+    return {"id": item.id, "dataset_id": item.dataset_id, "version": item.version, "name": item.name, "source_uri": item.source_uri, "source_type": item.source_type, "status": item.status, "manifest": item.manifest, "owner_id": item.owner_id, "created_at": item.created_at}
+
+
+def list_versions(db: Session) -> list[dict]:
+    return [view(x) for x in db.scalars(select(DatasetVersion).order_by(DatasetVersion.created_at.desc())).all()]
+
+
+def get_version(db: Session, version_id: str) -> DatasetVersion:
+    item = db.get(DatasetVersion, version_id)
+    if not item:
+        raise DomainError(404, "数据集版本不存在", code="DATASET_NOT_FOUND")
+    return item
+
+
+def recorded_duration(root: Path, overview: dict, rows: list[dict] | None = None) -> float:
+    sample_rate = float(overview.get("sample_rate_hz") or overview.get("sampling_rate") or 0)
+    source_shapes = overview.get("source_shapes") or []
+    sample_counts = [
+        int(shape["shape"][0])
+        for shape in source_shapes
+        if isinstance(shape, dict) and isinstance(shape.get("shape"), list) and shape["shape"]
+    ]
+    if sample_counts:
+        total_samples = sum(sample_counts)
+    else:
+        if rows is None:
+            segments = root / "segments.csv"
+            if not segments.exists():
+                return 0.0
+            with segments.open(encoding="utf-8", newline="") as handle:
+                rows = list(csv.DictReader(handle))
+        ends: dict[str, int] = {}
+        for row in rows:
+            file_name = row.get("file", "")
+            end = int(row.get("start") or 0) + int(row.get("length") or 0)
+            ends[file_name] = max(ends.get(file_name, 0), end)
+        total_samples = sum(ends.values())
+    return round(total_samples / sample_rate, 1) if sample_rate > 0 else 0.0
+
+
+def detail(db: Session, version_id: str) -> dict:
+    """Dataset detail with the overview normalized for the UI."""
+    item = get_version(db, version_id)
+    result = view(item)
+    manifest_data = dict(item.manifest)
+    overview = dict(manifest_data.get("overview", manifest_data))
+    legacy_rows = None
+    if item.source_type == "legacy_local":
+        definition, rows = legacy_dataset(item.dataset_id)
+        legacy_rows = rows
+        prepared = split_rows(rows)
+        class_counts: dict[str, dict[str, object]] = {}
+        for row in rows:
+            label = row.get("cls", "unknown")
+            entry = class_counts.setdefault(label, {
+                "id": label,
+                "name": row.get("cls_cn") or CLASS_CN.get(definition["subset"], {}).get(label, label),
+                "segments": 0,
+                "train": 0,
+                "gap": 0,
+                "test": 0,
+            })
+            entry["segments"] = int(entry["segments"]) + 1
+        split_counts = Counter(row["split"] for row in prepared)
+        for row in prepared:
+            class_counts[row.get("cls", "unknown")][row["split"]] = int(class_counts[row.get("cls", "unknown")][row["split"]]) + 1
+        overview.update({
+            "segment_count": len(rows),
+            "file_count": len({row.get("file") for row in rows}),
+            "window": int(rows[0].get("length") or 0) if rows else 0,
+            "group_count": len({row.get("group_id") or row.get("file", "") for row in rows}),
+            "sampling_rate": A6_SAMPLE_RATE_HZ,
+            "sample_rate_hz": A6_SAMPLE_RATE_HZ,
+            "channels": list(A6_CHANNEL_NAMES),
+            "channel_count": len(A6_CHANNEL_NAMES),
+            "classes": list(class_counts.values()),
+            "split": {key: split_counts.get(key, 0) for key in ("train", "gap", "test")},
+        })
+    root = path_from_uri(item.source_uri)
+    overview["duration_s"] = recorded_duration(root, overview, legacy_rows)
+    manifest_data["overview"] = overview
+    result["manifest"] = manifest_data
+    return result
+
+
+def feature_options_for(db: Session, version_id: str) -> dict:
+    """Feature modes available for this dataset, with their real dimensions."""
+    item = get_version(db, version_id)
+    try:
+        spec = dataset_spec_from_manifest(item.manifest)
+    except DatasetSpecError as exc:
+        raise DomainError(422, f"数据集元数据不完整：{exc}", code="DATASET_SPEC_INCOMPLETE") from exc
+    return {
+        "options": feature_options(spec),
+        "sample_rate_hz": spec.sample_rate_hz,
+        "band_limit_hz": spec.band_limit_hz,
+        "channel_count": spec.channel_count,
+        "channels": [channel.to_metadata() for channel in spec.channels],
+    }
+
+
+def owned(db: Session, version_id: str, user: User) -> DatasetVersion:
+    item = db.get(DatasetVersion, version_id)
+    if not item or (item.owner_id != user.id and user.role != "admin"):
+        raise DomainError(404, "数据集版本不存在", code="DATASET_NOT_FOUND")
+    return item
+
+
+def rename(db: Session, version_id: str, name: str, user: User) -> dict:
+    item = owned(db, version_id, user)
+    name = name.strip()
+    if not name:
+        raise DomainError(422, "名称不能为空", code="NAME_REQUIRED", field="name")
+    item.name = name
+    item.manifest = {**(item.manifest or {}), "name": name}
+    db.commit()
+    db.refresh(item)
+    return view(item)
+
+
+def delete(db: Session, version_id: str, user: User) -> dict:
+    item = owned(db, version_id, user)
+    active_jobs = db.scalars(select(Job).where(Job.status.in_(("queued", "running")))).all()
+    if any((job.config or {}).get("dataset_version_id") == version_id for job in active_jobs):
+        raise DomainError(409, "数据集正在用于运行中的训练任务，暂时无法删除", code="DATASET_IN_USE")
+    upload_directory = upload_directory_of(item)
+    db.delete(item)
+    db.commit()
+    if upload_directory and upload_directory.exists():
+        shutil.rmtree(upload_directory)
+    return {"id": version_id, "status": "deleted"}
+
+
+def upload_directory_of(item: DatasetVersion) -> Path | None:
+    """Upload directory a browser-uploaded version owns, if it still has one."""
+    if item.source_type != "browser_upload":
+        return None
+    uploads_root = (settings.data_root / "uploads").resolve()
+    source_path = path_from_uri(item.source_uri).resolve()
+    try:
+        relative = source_path.relative_to(uploads_root)
+    except ValueError:
+        return None
+    if not relative.parts:
+        return None
+    return uploads_root / relative.parts[0]
+
+
+def source_file_list(db: Session, version_id: str, file_name: str | None, offset: int, limit: int) -> dict:
+    item = get_version(db, version_id)
+    root = path_from_uri(item.source_uri).resolve()
+    if not root.exists():
+        raise DomainError(404, "数据集源文件不存在", code="SOURCE_MISSING")
+    supported = SUPPORTED_SUFFIXES | {".json"}
+    paths = [root] if root.is_file() and root.suffix.lower() in supported else (
+        sorted(path for path in root.rglob("*") if path.is_file() and path.suffix.lower() in supported)
+        if root.is_dir()
+        else []
+    )
+    files = [
+        {"file": path.name if root.is_file() else path.relative_to(root).as_posix(), "format": path.suffix.lower().lstrip("."), "size_bytes": path.stat().st_size}
+        for path in paths
+    ]
+    if not file_name:
+        return {"files": files}
+    candidate = (root / file_name).resolve() if root.is_dir() else root
+    if root.is_dir():
+        try:
+            candidate.relative_to(root)
+        except ValueError as exc:
+            raise DomainError(404, "数据文件不存在", code="SOURCE_FILE_MISSING") from exc
+    if not candidate.is_file() or candidate.suffix.lower() not in supported:
+        raise DomainError(404, "数据文件不存在", code="SOURCE_FILE_MISSING")
+    try:
+        preview = inspect_source_file(candidate, offset, limit)
+    except (OSError, ValueError, ImportError) as exc:
+        raise DomainError(422, f"无法读取所选数据文件：{exc}", code="SOURCE_FILE_UNREADABLE") from exc
+    return {"files": files, "file": file_name if root.is_dir() else candidate.name, **preview}
+
+
+def signal_preview(
+    db: Session,
+    version_id: str,
+    *,
+    channel: int,
+    limit: int,
+    file_name: str | None,
+    start: int | None,
+    length: int | None,
+) -> dict:
+    """One window of one channel: waveform, spectrum, histogram, and summaries."""
+    item = get_version(db, version_id)
+    root = path_from_uri(item.source_uri)
+    segments = root / "segments.csv"
+    if not segments.exists():
+        raise DomainError(404, "该数据集没有可预览的 segments.csv", code="SEGMENTS_MISSING")
+    with segments.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    if file_name:
+        row = next((candidate for candidate in rows if candidate.get("file") == file_name), None)
+        if row is None:
+            raise DomainError(404, "找不到所选信号文件", code="SIGNAL_FILE_MISSING")
+    else:
+        row = rows[0] if rows else None
+    if not row:
+        raise DomainError(404, "数据集为空", code="DATASET_EMPTY")
+    filename = row.get("file", "")
+    signal_path = root / "signals" / (filename if filename.endswith(".npy") else f"{filename}.npy")
+    if not signal_path.exists():
+        signal_path = root / (filename if filename.endswith(".npy") else f"{filename}.npy")
+    if not signal_path.exists():
+        raise DomainError(404, "找不到对应信号文件", code="SIGNAL_FILE_MISSING")
+    signal = np.load(signal_path, mmap_mode="r")
+    if signal.ndim != 2 or signal.shape[1] <= channel:
+        raise DomainError(400, "信号通道格式不正确", code="SIGNAL_CHANNEL_INVALID")
+    window_start = int(start if start is not None else row.get("start") or 0)
+    window_length = int(length if length is not None else row.get("length") or min(signal.shape[0], 2048))
+    window_start = min(window_start, max(signal.shape[0] - 1, 0))
+    window = np.asarray(signal[window_start:window_start + window_length, channel], dtype=float)
+    finite_mask = np.isfinite(window)
+    valid = window[finite_mask]
+    overview = item.manifest.get("overview", {})
+    sample_rate = float(row.get("sample_rate_hz") or overview.get("sample_rate_hz") or overview.get("sampling_rate") or 0)
+    mean = float(valid.mean()) if len(valid) else 0.0
+    centered = valid - mean
+    std = float(valid.std()) if len(valid) else 0.0
+    rms = float(np.sqrt(np.mean(np.square(valid)))) if len(valid) else 0.0
+    skewness = float(np.mean(np.power(centered / std, 3))) if len(valid) and std else 0.0
+    kurtosis = float(np.mean(np.power(centered / std, 4)) - 3.0) if len(valid) and std else 0.0
+    crest_factor = float(np.max(np.abs(valid)) / rms) if len(valid) and rms else 0.0
+    histogram_counts: list[int] = []
+    histogram_edges: list[float] = []
+    if len(valid):
+        histogram_counts_array, histogram_edges_array = np.histogram(valid, bins=32)
+        histogram_counts = histogram_counts_array.astype(int).tolist()
+        histogram_edges = histogram_edges_array.astype(float).tolist()
+
+    # Preserve local extrema when reducing large windows so impulses remain visible.
+    point_indices: list[int] = []
+    if len(window) <= limit:
+        point_indices = list(range(len(window)))
+    elif len(window):
+        bucket_size = math.ceil(len(window) / limit)
+        for bucket_start in range(0, len(window), bucket_size):
+            bucket_end = min(bucket_start + bucket_size, len(window))
+            bucket = window[bucket_start:bucket_end]
+            finite_offsets = np.flatnonzero(np.isfinite(bucket))
+            if not len(finite_offsets):
+                point_indices.append(bucket_start)
+                continue
+            finite_values = bucket[finite_offsets]
+            extrema = {
+                int(finite_offsets[int(np.argmin(finite_values))]),
+                int(finite_offsets[int(np.argmax(finite_values))]),
+            }
+            point_indices.extend(bucket_start + offset for offset in sorted(extrema))
+    spectrum: list[dict[str, float]] = []
+    if len(window) >= 2:
+        taper = np.hanning(len(window))
+        spectrum_input = np.where(finite_mask, window, mean) - mean
+        amplitudes = np.abs(np.fft.rfft(spectrum_input * taper)) / max(float(taper.sum()), 1.0)
+        amplitudes[1:] *= 2.0
+        if len(window) % 2 == 0 and len(amplitudes) > 1:
+            amplitudes[-1] *= 0.5
+        frequencies = np.fft.rfftfreq(len(window), d=(1.0 / sample_rate if sample_rate > 0 else 1.0))
+        spectrum_step = max(1, math.ceil(len(frequencies) / limit))
+        for bucket_start in range(0, len(frequencies), spectrum_step):
+            bucket_end = min(bucket_start + spectrum_step, len(frequencies))
+            index = bucket_start + int(np.argmax(amplitudes[bucket_start:bucket_end]))
+            spectrum.append({"frequency_hz" if sample_rate > 0 else "frequency_per_sample": round(float(frequencies[index]), 6), "amplitude": round(float(amplitudes[index]), 8)})
+    return {
+        "file": filename,
+        "channel": channel,
+        "start": window_start,
+        "length": int(len(window)),
+        "sample_rate_hz": sample_rate,
+        "summary": {
+            "mean": round(mean, 8),
+            "std": round(std, 8),
+            "min": round(float(valid.min()), 8) if len(valid) else 0,
+            "max": round(float(valid.max()), 8) if len(valid) else 0,
+            "rms": round(rms, 8),
+            "kurtosis": round(kurtosis, 8),
+            "skewness": round(skewness, 8),
+            "crest_factor": round(crest_factor, 8),
+            "p95_abs": round(float(np.percentile(np.abs(valid), 95)), 8) if len(valid) else 0,
+            "valid_samples": int(len(valid)),
+            "non_finite_samples": int(len(window) - len(valid)),
+        },
+        "values": [round(float(window[index]), 6) if finite_mask[index] else None for index in point_indices],
+        "times_s": [round(float((window_start + index) / sample_rate), 8) if sample_rate > 0 else float(index) for index in point_indices],
+        "spectrum": spectrum,
+        "histogram": [
+            {
+                "value": round(float((histogram_edges[index] + histogram_edges[index + 1]) / 2), 8),
+                "count": histogram_counts[index],
+                "lower": round(histogram_edges[index], 8),
+                "upper": round(histogram_edges[index + 1], 8),
+            }
+            for index in range(len(histogram_counts))
+        ],
+        "frequency_unit": "Hz" if sample_rate > 0 else "cycles/sample",
+    }
+
+
+def segment_page(
+    db: Session,
+    version_id: str,
+    *,
+    classes: list[str],
+    groups: list[str],
+    split: str | None,
+    search: str | None,
+    metadata_filter: str | None,
+    limit: int,
+    offset: int,
+) -> dict:
+    """Inspectable, filterable view of the normalized segment table."""
+    item = get_version(db, version_id)
+    root = path_from_uri(item.source_uri)
+    segments = root / "segments.csv"
+    if not segments.exists():
+        raise DomainError(404, "该数据集没有可查看的 segments.csv", code="SEGMENTS_MISSING")
+    if item.source_type == "legacy_local":
+        _, raw_rows = legacy_dataset(item.dataset_id)
+    else:
+        with segments.open(encoding="utf-8", newline="") as handle:
+            raw_rows = list(csv.DictReader(handle))
+    if not raw_rows:
+        return {"rows": [], "total": 0, "columns": [], "facets": {"classes": [], "groups": [], "splits": []}, "files": []}
+
+    split_rows_data = split_rows(raw_rows)
+    try:
+        metadata_filters = json.loads(metadata_filter) if metadata_filter else {}
+    except json.JSONDecodeError as exc:
+        raise DomainError(422, "meta 必须是 JSON 对象", code="METADATA_FILTER_INVALID") from exc
+    if not isinstance(metadata_filters, dict) or len(metadata_filters) > 20:
+        raise DomainError(422, "meta 必须是最多包含 20 项的 JSON 对象", code="METADATA_FILTER_INVALID")
+    metadata_filters = {str(key): str(value) for key, value in metadata_filters.items() if value}
+    overview = item.manifest.get("overview", item.manifest)
+    default_sample_rate = float(overview.get("sample_rate_hz") or overview.get("sampling_rate") or 0)
+
+    def normalize(raw: dict[str, str]) -> dict[str, object]:
+        core_fields = {"file", "cls", "cls_cn", "start", "length", "sample_rate_hz", "group_id", "split"}
+        metadata = {
+            (key[5:] if key.startswith("meta_") else key): value
+            for key, value in raw.items()
+            if key not in core_fields and value
+        }
+        return {
+            "id": f"{raw.get('file', '')}:{raw.get('start', '0')}",
+            "file": raw.get("file", ""),
+            "class": raw.get("cls", "unknown"),
+            "label": raw.get("cls_cn") or raw.get("cls", "unknown"),
+            "group": raw.get("group_id") or raw.get("file", ""),
+            "split": raw.get("split", ""),
+            "start": int(raw.get("start") or 0),
+            "length": int(raw.get("length") or 0),
+            "sample_rate_hz": float(raw.get("sample_rate_hz") or default_sample_rate),
+            "metadata": metadata,
+        }
+
+    normalized = [normalize(raw) for raw in split_rows_data]
+    class_values = sorted({str(row["class"]) for row in normalized})
+    group_values = sorted({str(row["group"]) for row in normalized if row["group"]})
+    splits = ["train", "gap", "test"]
+    filtered = [row for row in normalized if (
+        (not classes or str(row["class"]) in classes)
+        and (not groups or str(row["group"]) in groups)
+        and (not split or str(row["split"]) == split)
+        and all(str(row["metadata"].get(key, "")) == value for key, value in metadata_filters.items())
+        and (not search or search.lower() in " ".join([*(str(row[key]) for key in ("file", "class", "label", "group")), *(str(value) for value in row["metadata"].values())]).lower())
+    )]
+    metadata_facets: dict[str, list[str]] = {}
+    for row in normalized:
+        for key, value in row["metadata"].items():
+            if value:
+                metadata_facets.setdefault(key, []).append(str(value))
+    metadata_facets = {key: sorted(set(values)) for key, values in metadata_facets.items()}
+    file_counts: dict[str, dict[str, object]] = {}
+    for row in filtered:
+        file = str(row["file"])
+        summary = file_counts.setdefault(file, {"file": file, "segments": 0, "classes": set(), "groups": set()})
+        summary["segments"] = int(summary["segments"]) + 1
+        summary["classes"].add(str(row["class"]))
+        summary["groups"].add(str(row["group"]))
+    files = [
+        {**summary, "classes": sorted(summary["classes"]), "groups": sorted(summary["groups"])}
+        for summary in file_counts.values()
+    ]
+    class_counts: dict[str, dict[str, int | str]] = {}
+    for row in filtered:
+        name = str(row["class"])
+        counts = class_counts.setdefault(name, {"name": name, "count": 0, **{key: 0 for key in splits}})
+        counts["count"] = int(counts["count"]) + 1
+        split_name = str(row["split"])
+        if split_name in splits:
+            counts[split_name] = int(counts[split_name]) + 1
+    return {
+        "rows": filtered[offset:offset + limit],
+        "total": len(filtered),
+        "columns": ["file", "class", "label", "group", "split", "start", "length", "sample_rate_hz"],
+        "facets": {"classes": class_values, "groups": group_values, "splits": splits},
+        "metadata_facets": metadata_facets,
+        "summary": {
+            "classes": [class_counts[name] for name in sorted(class_counts)],
+            "splits": [
+                {"name": value, "count": sum(row["split"] == value for row in filtered)}
+                for value in splits
+            ],
+        },
+        "files": files,
+    }
+
+
+def seed_legacy(db: Session, owner_id: str) -> None:
+    """Register the bundled A6 datasets once, on an empty database."""
+    if db.scalar(select(DatasetVersion)):
+        return
+    for dataset_id in ("d1", "d2", "d3", "d4"):
+        try:
+            definition, rows = legacy_dataset(dataset_id)
+        except (OSError, ValueError):
+            continue
+        prepared = split_rows(rows)
+        source = dataset_root().resolve()
+        data = manifest(source, dataset_id, "legacy", definition["name"], default_sample_rate_hz=A6_SAMPLE_RATE_HZ)
+        data.update({
+            "format": "a6_dataset_clean",
+            "segment_count": len(rows),
+            "window": int(rows[0]["length"]),
+            "classes": [
+                {"id": cls, "name": CLASS_CN[definition["subset"]].get(cls, cls), "segments": sum(r["cls"] == cls for r in rows)}
+                for cls in sorted({r["cls"] for r in rows})
+            ],
+            "split": {
+                "train": sum(r["split"] == "train" for r in prepared),
+                "gap": sum(r["split"] == "gap" for r in prepared),
+                "test": sum(r["split"] == "test" for r in prepared),
+            },
+            "validation": {"status": "validated", "errors": []},
+        })
+        db.add(DatasetVersion(id=uuid.uuid4().hex, dataset_id=dataset_id, version="legacy", name=definition["name"], source_uri=source.as_uri(), source_type="legacy_local", manifest=data, status="validated", owner_id=owner_id))
+    db.commit()
+
+
+def normalize_legacy(db: Session) -> None:
+    """Refresh manifests of seeded legacy versions after a schema change."""
+    changed = False
+    for item in db.scalars(select(DatasetVersion).where(DatasetVersion.source_type == "legacy_local")).all():
+        classes = item.manifest.get("overview", {}).get("classes", item.manifest.get("classes", []))
+        source = settings.legacy_dataset_path.resolve()
+        if item.source_uri != source.as_uri():
+            item.source_uri = source.as_uri()
+            changed = True
+        if isinstance(classes, list) and (not classes or isinstance(classes[0], dict)) and all("train" in entry and "test" in entry for entry in classes) and item.manifest.get("overview", {}).get("channel_stats") is not None:
+            continue
+        try:
+            item.manifest = {**item.manifest, **manifest(source, item.dataset_id, item.version, item.name, default_sample_rate_hz=A6_SAMPLE_RATE_HZ)}
+            item.manifest["format"] = "a6_dataset_clean"
+            changed = True
+        except (OSError, ValueError):
+            continue
+    if changed:
+        db.commit()

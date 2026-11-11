@@ -9,7 +9,7 @@ import numpy as np
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from app.api.v1.jobs import recover_stale_jobs
+from app.services.jobs import recover_stale_jobs
 from app.db.models import Job, User
 from app.db.session import Base
 from app.ml.training import dataset_for_config, preprocess_segment, split_rows
@@ -104,7 +104,7 @@ class PlatformCoreTests(unittest.TestCase):
             job.updated_at = datetime.now(timezone.utc) - timedelta(minutes=30)
             db.add_all([user, job])
             db.commit()
-            with patch("app.api.v1.jobs.enqueue") as enqueue:
+            with patch("app.services.jobs.enqueue") as enqueue:
                 self.assertEqual(recover_stale_jobs(db), 1)
                 enqueue.assert_called_once_with("stale-job")
             self.assertEqual(db.get(Job, "stale-job").status, "queued")
