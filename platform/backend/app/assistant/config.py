@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import ipaddress
 import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -26,6 +27,8 @@ ROW_ID = "default"
 PROVIDERS = ("openai-compatible", "ollama", "mock")
 PROVIDER_ALIASES = {"openai": "openai-compatible", "compatible": "openai-compatible", "deepseek": "openai-compatible"}
 OLLAMA_BASE_URL = "http://localhost:11434/v1"
+_BLOCKED_HOSTNAMES = {"metadata.google.internal", "metadata.goog", "instance-data"}
+_PRIVATE_HOSTNAMES = {"localhost", "host.docker.internal"}
 
 
 @dataclass(frozen=True)
@@ -171,21 +174,67 @@ def clear_key(db: Session) -> None:
 
 
 def check_base_url(base_url: str) -> None:
-    """Only http(s) and an allowlisted host, so an admin cannot point at intranet."""
+    """Reject non-http(s) URLs and addresses that point inside the network.
+
+    Without ``A6_ASSISTANT_ALLOWED_HOSTS`` any public host is accepted, which is
+    what a provider or a relay looks like; loopback and LAN addresses stay
+    blocked in production because they reach the host or the intranet. Setting
+    the variable switches to an explicit allowlist for stricter operations.
+    """
     parsed = urlparse(base_url)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise DomainError(422, "base_url 必须是 http(s) 地址", code="ASSISTANT_BASE_URL_INVALID", field="base_url")
-    allowed = {
-        host.strip().lower()
-        for host in os.getenv("A6_ASSISTANT_ALLOWED_HOSTS", "").split(",")
-        if host.strip()
-    }
-    if not allowed and settings.environment != "production":
-        allowed = {"localhost", "127.0.0.1", "host.docker.internal", "api.openai.com", "api.deepseek.com"}
-    if allowed and parsed.hostname.lower() not in allowed:
         raise DomainError(
             422,
-            f"base_url 主机 {parsed.hostname} 不在允许列表内（A6_ASSISTANT_ALLOWED_HOSTS）",
+            "接口地址必须是 http(s) URL，例如 https://api.openai.com/v1",
+            code="ASSISTANT_BASE_URL_INVALID",
+            field="base_url",
+        )
+    host = parsed.hostname.lower()
+    allowed = {
+        item.strip().lower().strip("[]")
+        for item in os.getenv("A6_ASSISTANT_ALLOWED_HOSTS", "").split(",")
+        if item.strip()
+    }
+    if allowed:
+        if host not in allowed:
+            raise DomainError(
+                422,
+                f"接口地址主机 {host} 不在 A6_ASSISTANT_ALLOWED_HOSTS 内；把它加进该变量并重启服务，或留空接口地址使用官方地址",
+                code="ASSISTANT_BASE_URL_BLOCKED",
+                field="base_url",
+            )
+        return
+    if host in _BLOCKED_HOSTNAMES:
+        raise DomainError(
+            422,
+            f"接口地址 {host} 属于云元数据服务，不允许使用",
+            code="ASSISTANT_BASE_URL_BLOCKED",
+            field="base_url",
+        )
+    if host in _PRIVATE_HOSTNAMES or host.endswith((".local", ".internal", ".localhost")):
+        if settings.environment == "production":
+            raise DomainError(
+                422,
+                f"生产环境不允许访问内网主机 {host}；如需使用，请把它加入 A6_ASSISTANT_ALLOWED_HOSTS",
+                code="ASSISTANT_BASE_URL_BLOCKED",
+                field="base_url",
+            )
+        return
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return  # a public DNS name; the admin is trusted with the destination
+    if address.is_link_local or address.is_multicast or address.is_unspecified or address.is_reserved:
+        raise DomainError(
+            422,
+            f"接口地址 {host} 属于保留或链路本地地址，不允许使用",
+            code="ASSISTANT_BASE_URL_BLOCKED",
+            field="base_url",
+        )
+    if (address.is_private or address.is_loopback) and settings.environment == "production":
+        raise DomainError(
+            422,
+            f"生产环境不允许访问内网地址 {host}；如需使用本地模型，请把它加入 A6_ASSISTANT_ALLOWED_HOSTS",
             code="ASSISTANT_BASE_URL_BLOCKED",
             field="base_url",
         )

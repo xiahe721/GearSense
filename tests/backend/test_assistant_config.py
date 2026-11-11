@@ -101,17 +101,43 @@ class AssistantConfigTests(AssistantTestBase):
         assistant_config.save(self.db, payload(provider="mock", model="mock"), "admin-1")
         self.assertTrue(assistant_config.resolve(self.db).is_mock)
 
-    def test_base_url_is_restricted(self) -> None:
-        with self.assertRaises(DomainError) as context:
-            assistant_config.save(self.db, payload(base_url="file:///etc/passwd"), "admin-1")
-        self.assertEqual(context.exception.code, "ASSISTANT_BASE_URL_INVALID")
-        with self.assertRaises(DomainError) as blocked:
-            assistant_config.save(self.db, payload(base_url="http://169.254.169.254/latest"), "admin-1")
-        self.assertEqual(blocked.exception.code, "ASSISTANT_BASE_URL_BLOCKED")
+    def test_public_provider_and_relay_hosts_are_accepted(self) -> None:
+        for base_url in ("https://api.openai.com/v1", "https://relay.example.com/v1"):
+            assistant_config.check_base_url(base_url)
+        assistant_config.save(self.db, payload(base_url="https://relay.example.com/v1"), "admin-1")
+        self.assertEqual(assistant_config.describe(self.db)["base_url"], "https://relay.example.com/v1")
 
-    def test_allowed_host_is_accepted(self) -> None:
-        assistant_config.save(self.db, payload(base_url="http://localhost:11434/v1"), "admin-1")
-        self.assertEqual(assistant_config.describe(self.db)["base_url"], "http://localhost:11434/v1")
+    def test_non_http_urls_are_rejected(self) -> None:
+        with self.assertRaises(DomainError) as context:
+            assistant_config.check_base_url("file:///etc/passwd")
+        self.assertEqual(context.exception.code, "ASSISTANT_BASE_URL_INVALID")
+
+    def test_metadata_and_link_local_are_always_rejected(self) -> None:
+        for base_url in ("http://169.254.169.254/latest", "https://metadata.google.internal/"):
+            with self.assertRaises(DomainError) as context:
+                assistant_config.check_base_url(base_url)
+            self.assertEqual(context.exception.code, "ASSISTANT_BASE_URL_BLOCKED")
+
+    def test_loopback_is_allowed_in_development_only(self) -> None:
+        assistant_config.check_base_url("http://localhost:11434/v1")
+        production = SimpleNamespace(**{**SETTINGS, "environment": "production"})
+        with patch("app.assistant.config.settings", production):
+            with self.assertRaises(DomainError) as context:
+                assistant_config.check_base_url("http://localhost:11434/v1")
+            self.assertEqual(context.exception.code, "ASSISTANT_BASE_URL_BLOCKED")
+
+    def test_allowlist_switches_to_strict_mode(self) -> None:
+        import os
+
+        with patch.dict(os.environ, {"A6_ASSISTANT_ALLOWED_HOSTS": "relay.example.com"}):
+            assistant_config.check_base_url("https://relay.example.com/v1")
+            with self.assertRaises(DomainError) as context:
+                assistant_config.check_base_url("https://api.openai.com/v1")
+            self.assertEqual(context.exception.code, "ASSISTANT_BASE_URL_BLOCKED")
+        with patch.dict(os.environ, {"A6_ASSISTANT_ALLOWED_HOSTS": "192.168.1.9"}):
+            production = SimpleNamespace(**{**SETTINGS, "environment": "production"})
+            with patch("app.assistant.config.settings", production):
+                assistant_config.check_base_url("http://192.168.1.9:8000/v1")
 
     def test_production_requires_a_secrets_key(self) -> None:
         with patch("app.assistant.config.settings", SimpleNamespace(**{**SETTINGS, "environment": "production"})):

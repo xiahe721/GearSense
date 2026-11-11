@@ -101,7 +101,7 @@ arrive with the import and training copilots.
 | `A6_ASSISTANT_MODEL` | Development fallback model (`mock`, or `provider:model`). | Unset: no fallback; production ignores it. |
 | `A6_ASSISTANT_API_KEY`, `A6_ASSISTANT_BASE_URL` | Fallback credentials for the development model. | Unset. |
 | `A6_SECRETS_KEY` | Fernet key that encrypts the assistant API key. | Derived from `A6_SECRET_KEY` in development; required in production. |
-| `A6_ASSISTANT_ALLOWED_HOSTS` | Extra hosts allowed for a custom `base_url`. | Development allows localhost and a few provider hosts. |
+| `A6_ASSISTANT_ALLOWED_HOSTS` | Explicit allowlist for a custom `base_url`. | Unset: any public host, but loopback and LAN addresses are rejected in production. |
 | `A6_OBJECT_STORAGE_URL` | S3-compatible endpoint. | Disabled when unset. |
 | `A6_OBJECT_STORAGE_BUCKET` | Bucket for uploads and model artifacts. | `gearsense`. |
 | `A6_OBJECT_STORAGE_ACCESS_KEY`, `A6_OBJECT_STORAGE_SECRET_KEY` | Object-store credentials. | Object storage stays disabled until configured together with the endpoint. |

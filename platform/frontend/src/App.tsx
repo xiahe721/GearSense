@@ -3505,6 +3505,9 @@ function AssistantSettings() {
           onInput={(event) => setBaseUrl((event.target as HTMLInputElement).value)}
           placeholder="https://api.deepseek.com/v1"
         />
+        <p className="muted">
+          留空使用官方地址；使用中转或本地模型时，填以 /v1 结尾的地址。
+        </p>
         <mdui-text-field
           label={config.data?.api_key_set ? "API 密钥（留空表示不修改）" : "API 密钥"}
           variant="outlined"
