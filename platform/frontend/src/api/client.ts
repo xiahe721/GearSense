@@ -52,6 +52,18 @@ export const uploadMetadataSchema = z.object({
 export function token() {
   return localStorage.getItem("gearsense_token");
 }
+let unauthorizedHandler: (() => void) | null = null;
+
+/** Register what to do when the API rejects the current session. */
+export function onUnauthorized(handler: (() => void) | null) {
+  unauthorizedHandler = handler;
+}
+
+export function clearSession() {
+  localStorage.removeItem("gearsense_token");
+  localStorage.removeItem("gearsense_user");
+}
+
 export async function request<T>(
   path: string,
   init: RequestInit = {},
@@ -65,13 +77,22 @@ export async function request<T>(
     /^[a-z][a-z\d+.-]*:\/\//i.test(path) ? path : `${API}${path}`,
     { ...init, headers },
   );
-  if (!response.ok)
+  if (!response.ok) {
+    if (response.status === 401) {
+      clearSession();
+      unauthorizedHandler?.();
+    }
     throw new Error(
       (await response.json().catch(() => ({}))).detail ||
         `请求失败 (${response.status})`,
     );
+  }
   return response.json();
 }
+export async function currentUser() {
+  return request<User>("/api/v1/auth/me");
+}
+
 export async function signIn(username: string, password: string) {
   const result = await request<{ access_token: string; user: User }>(
     "/api/v1/auth/login",

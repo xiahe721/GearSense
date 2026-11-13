@@ -1,7 +1,7 @@
 import { createElement, useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { BarChart3, ChevronLeft, ChevronRight, Database, MoreVertical, Settings2, Sparkles, X } from "lucide-react";
 import {
   Bar,
@@ -22,8 +22,11 @@ import {
   clearAssistantKey,
   saveAssistantConfig,
   verifyAssistant,
+  clearSession,
   completeUpload,
   createUpload,
+  currentUser,
+  onUnauthorized,
   Dataset,
   datasetFeatureOptions,
   datasetInsights,
@@ -678,6 +681,37 @@ function App() {
     const raw = localStorage.getItem("gearsense_user");
     return raw ? JSON.parse(raw) : null;
   });
+  // A stored user record outlives an expired token, so the session is confirmed
+  // against the API before any page renders.
+  const [checkingSession, setCheckingSession] = useState(() => Boolean(localStorage.getItem("gearsense_token")));
+  useEffect(() => {
+    let cancelled = false;
+    if (!localStorage.getItem("gearsense_token")) {
+      setCheckingSession(false);
+      return;
+    }
+    currentUser()
+      .then((me) => {
+        if (cancelled) return;
+        localStorage.setItem("gearsense_user", JSON.stringify(me));
+        setUser(me);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        clearSession();
+        setUser(null);
+      })
+      .finally(() => {
+        if (!cancelled) setCheckingSession(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  useEffect(() => {
+    onUnauthorized(() => setUser(null));
+    return () => onUnauthorized(null);
+  }, []);
   const [importDraftActive, setImportDraftActive] = useState(false);
   const [assistantUpload, setAssistantUpload] = useState<string | null>(null);
   const [assistantProposal, setAssistantProposal] = useState<ImportProposal | null>(null);
@@ -795,7 +829,26 @@ function App() {
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [drawerOpen]);
-  if (!user) return <Login onLogin={setUser} />;
+  const isLoginRoute = location.pathname === "/login";
+  if (checkingSession) {
+    return (
+      <main className="login">
+        <mdui-circular-progress />
+      </main>
+    );
+  }
+  if (!user) {
+    if (!isLoginRoute) return <Navigate to="/login" replace />;
+    return (
+      <Login
+        onLogin={(next) => {
+          setUser(next);
+          navigate("/", { replace: true });
+        }}
+      />
+    );
+  }
+  if (isLoginRoute) return <Navigate to="/" replace />;
   function setPage(next: Page, skipImportPrompt = false) {
     if (!skipImportPrompt && page === "dataset-import" && next !== "dataset-import" && importDraftActive) {
       const leave = window.confirm("当前数据集导入尚未完成，离开页面会丢失已上传文件和映射设置。确定离开吗？");
@@ -808,9 +861,9 @@ function App() {
     }
   }
   function logout() {
-    localStorage.removeItem("gearsense_user");
-    localStorage.removeItem("gearsense_token");
+    clearSession();
     setUser(null);
+    navigate("/login", { replace: true });
   }
   function closeMobileDrawer() {
     setDrawerOpen(false);
