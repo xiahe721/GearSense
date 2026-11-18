@@ -1,54 +1,96 @@
+name: gearsense
+
 services:
   api:
     build: {context: .., dockerfile: infra/Dockerfile.backend}
     environment:
       A6_ENV: production
       A6_DATA_ROOT: /srv/a6-data
-      A6_DATABASE_URL: postgresql+psycopg://gearsense:${POSTGRES_PASSWORD:-gearsense}@postgres:5432/gearsense
+      A6_DATABASE_URL: "postgresql+psycopg://gearsense:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in infra/.env}@postgres:5432/gearsense"
       A6_REDIS_URL: redis://redis:6379/0
-      A6_OBJECT_STORAGE_URL: http://minio:9000
-      A6_OBJECT_STORAGE_BUCKET: gearsense
-      A6_OBJECT_STORAGE_ACCESS_KEY: ${MINIO_ROOT_USER:-gearsense}
-      A6_OBJECT_STORAGE_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-gearsense-secret}
-      A6_SECRET_KEY: ${A6_SECRET_KEY:-replace-me}
-      A6_BOOTSTRAP_ADMIN_PASSWORD: ${A6_BOOTSTRAP_ADMIN_PASSWORD:-replace-me}
+      A6_SECRET_KEY: "${A6_SECRET_KEY:?set A6_SECRET_KEY in infra/.env}"
+      A6_SECRETS_KEY: "${A6_SECRETS_KEY:?set A6_SECRETS_KEY in infra/.env}"
+      A6_BOOTSTRAP_ADMIN_USERNAME: ${A6_BOOTSTRAP_ADMIN_USERNAME:-admin}
+      A6_BOOTSTRAP_ADMIN_PASSWORD: "${A6_BOOTSTRAP_ADMIN_PASSWORD:?set A6_BOOTSTRAP_ADMIN_PASSWORD in infra/.env}"
+      A6_ALLOWED_IMPORT_ROOTS: ${A6_ALLOWED_IMPORT_ROOTS:-/srv/a6-data}
+      A6_ASSISTANT_ALLOWED_HOSTS: ${A6_ASSISTANT_ALLOWED_HOSTS:-}
+      A6_OBJECT_STORAGE_URL: ${A6_OBJECT_STORAGE_URL:-}
+      A6_OBJECT_STORAGE_BUCKET: ${A6_OBJECT_STORAGE_BUCKET:-gearsense}
+      A6_OBJECT_STORAGE_ACCESS_KEY: ${A6_OBJECT_STORAGE_ACCESS_KEY:-}
+      A6_OBJECT_STORAGE_SECRET_KEY: ${A6_OBJECT_STORAGE_SECRET_KEY:-}
     volumes: ["${A6_DATA_ROOT:-/srv/a6-data}:/srv/a6-data"]
-    depends_on: [postgres, redis]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 120s
+    restart: unless-stopped
+
   worker:
     build: {context: .., dockerfile: infra/Dockerfile.backend}
     command: ["uv", "run", "python", "/workspace/platform/worker/worker_entrypoint.py"]
     environment:
+      A6_ENV: production
       A6_DATA_ROOT: /srv/a6-data
-      A6_DATABASE_URL: postgresql+psycopg://gearsense:${POSTGRES_PASSWORD:-gearsense}@postgres:5432/gearsense
+      A6_DATABASE_URL: "postgresql+psycopg://gearsense:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in infra/.env}@postgres:5432/gearsense"
       A6_REDIS_URL: redis://redis:6379/0
-      A6_OBJECT_STORAGE_URL: http://minio:9000
-      A6_OBJECT_STORAGE_BUCKET: gearsense
-      A6_OBJECT_STORAGE_ACCESS_KEY: ${MINIO_ROOT_USER:-gearsense}
-      A6_OBJECT_STORAGE_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-gearsense-secret}
-      A6_SECRET_KEY: ${A6_SECRET_KEY:-replace-me}
+      A6_SECRET_KEY: "${A6_SECRET_KEY:?set A6_SECRET_KEY in infra/.env}"
+      A6_ALLOWED_IMPORT_ROOTS: ${A6_ALLOWED_IMPORT_ROOTS:-/srv/a6-data}
+      A6_OBJECT_STORAGE_URL: ${A6_OBJECT_STORAGE_URL:-}
+      A6_OBJECT_STORAGE_BUCKET: ${A6_OBJECT_STORAGE_BUCKET:-gearsense}
+      A6_OBJECT_STORAGE_ACCESS_KEY: ${A6_OBJECT_STORAGE_ACCESS_KEY:-}
+      A6_OBJECT_STORAGE_SECRET_KEY: ${A6_OBJECT_STORAGE_SECRET_KEY:-}
     volumes: ["${A6_DATA_ROOT:-/srv/a6-data}:/srv/a6-data"]
-    depends_on: [postgres, redis]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      api: {condition: service_healthy}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped
+
   frontend:
-    build: {context: .., dockerfile: infra/Dockerfile.frontend}
-    ports: ["8080:80"]
-    depends_on: [api]
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.frontend
+      args:
+        VITE_API_URL: ${VITE_API_URL:-}
+    ports: ["0.0.0.0:8233:80"]
+    depends_on:
+      api: {condition: service_healthy}
+    restart: unless-stopped
+
   postgres:
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: gearsense
       POSTGRES_USER: gearsense
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gearsense}
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in infra/.env}"
     volumes: ["postgres-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gearsense -d gearsense"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
   redis:
     image: redis:7-alpine
-  minio:
-    image: minio/minio:latest
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-gearsense}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-gearsense-secret}
-    volumes: ["minio-data:/data"]
-    ports: ["9001:9001"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
 volumes:
   postgres-data:
-  minio-data:

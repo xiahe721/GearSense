@@ -13,7 +13,7 @@ flowchart LR
     Queue[(Redis + RQ)]
     Worker[Training worker]
     Data[(Persistent data root)]
-    Objects[(S3-compatible object storage)]
+    Objects[(S3-compatible object storage, optional)]
 
     Browser --> Web
     Web -->|/api/v1 and /health| API
@@ -79,6 +79,6 @@ Registering a completed run creates a model record linked to its job and artifac
 
 The database stores users, dataset-version metadata, workflows, jobs, registered models, and prediction records. SQLite is convenient for local development; the reference Compose deployment uses PostgreSQL. Alembic migrations define the production schema.
 
-`A6_DATA_ROOT` holds filesystem-backed datasets, upload state, caches, and training artifacts. S3-compatible storage is an optional adapter used by browser uploads and model artifacts. API and worker processes must share the same database, queue, data root, and object-storage configuration.
+`A6_DATA_ROOT` holds filesystem-backed datasets, upload state, caches, and training artifacts. S3-compatible storage is an optional adapter used by browser uploads and model artifacts; the reference Compose stack leaves it unset and stores uploads and artifacts under the data root. API and worker processes must share the same database, queue, data root, and object-storage configuration.
 
 For detailed component conventions, see [Frontend](frontend.md), [Backend](backend.md), and [Development](development.md). Runtime setup is in [Run and deploy](deployment.md).

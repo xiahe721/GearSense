@@ -33,7 +33,7 @@ Read [Frontend Guide](frontend.md) before changing shared layout or styles. In p
 
 Use environment variables for deployment-specific settings and secrets. Never commit real credentials, user data, uploaded datasets, model artifacts, database files, or generated caches. `A6_DATA_ROOT` defaults to `../a6-data` relative to the repository root; use a persistent location outside the source checkout for local and deployed runtime data.
 
-Keep the root dependency lock and backend dependency manifest aligned. The current Dockerfiles install from the root lock; Parquet support also needs PyArrow, which is declared in the backend-specific manifest.
+Keep the root dependency lock and backend dependency manifest aligned. The Dockerfiles install from the root lock; PyArrow is declared in both so Parquet import and preview work in the built image.
 
 The bootstrap admin is created only if the configured username does not exist. Set its password before first startup. Updating `A6_BOOTSTRAP_ADMIN_PASSWORD` after account creation does not rotate the stored password.
 

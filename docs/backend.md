@@ -131,7 +131,7 @@ This is still a spike: no sessions, no stored proposals, and no writes.
 
 Configuration is read once when the application modules load. Set environment variables before starting the API and worker, and keep their relevant values identical across processes.
 
-The repository has both a root `pyproject.toml`/`uv.lock` and a backend-specific `platform/backend/pyproject.toml`. The Dockerfiles currently install from the root manifest, while the backend manifest additionally declares PyArrow. Keep these dependency definitions aligned before publishing if Parquet support is required; otherwise a built image may not have the Parquet reader used by the import and preview code.
+The repository has both a root `pyproject.toml`/`uv.lock` and a backend-specific `platform/backend/pyproject.toml`. The Dockerfiles install from the root manifest; both manifests declare PyArrow, which provides the Parquet reader used by the import and preview code. Keep the dependency definitions aligned when either changes.
 
 ## Database Changes
 

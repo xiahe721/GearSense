@@ -47,3 +47,6 @@ output/
 .idea/
 .vscode/
 .env.example
+
+# The Compose environment template is intentionally tracked.
+!/infra/.env.example

@@ -13,7 +13,7 @@ uv sync
 A6_DATA_ROOT=../gearsense-data uv run uvicorn app.main:app --app-dir platform/backend --reload --port 8000
 ```
 
-`A6_DATA_ROOT` is resolved relative to the repository root when it is a relative path. The example keeps generated data in a sibling directory. Omit the variable to use the development default, `../a6-data`.
+`A6_DATA_ROOT` is resolved relative to the repository root when it is a relative path. The example keeps generated data in a sibling directory. Omit the variable to use the development default, `../a6-data`. The application does not read `.env` automatically; pass `--env-file .env` to uvicorn or export the variables first.
 
 In a second terminal:
 
@@ -25,7 +25,7 @@ npm run dev
 
 Open `http://127.0.0.1:5173/`. Vite forwards API and health requests to the backend on port 8000. The first local startup creates the development admin account `admin` with password `change-me`; set `A6_BOOTSTRAP_ADMIN_PASSWORD` before the first startup to use another password. Bootstrap only creates a missing account, so changing the environment variable later does not change an existing password.
 
-Parquet import and preview require PyArrow. It is declared in the backend-specific dependency manifest but is not currently included in the root lock used by local setup and Docker builds; align the dependency manifests before relying on Parquet support in a published image.
+Parquet import and preview require PyArrow. It is declared in both dependency manifests and the root lock, and installed by the backend image.
 
 The equivalent PowerShell environment setup is:
 

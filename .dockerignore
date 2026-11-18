@@ -32,3 +32,6 @@ platform/frontend/.vite
 .env
 .env.*
 !.env.example
+
+# Secrets for Compose live in infra/.env, not in the build context.
+/infra/.env
