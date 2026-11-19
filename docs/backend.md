@@ -19,7 +19,7 @@ Use Pydantic request and response models from `app/schemas/` for public contract
 
 ## Authentication and Roles
 
-Login returns a bearer token signed with `A6_SECRET_KEY`; the current token format is an application-specific signed token, not a standards-based OAuth or JWT implementation. Password hashes use PBKDF2-HMAC-SHA256. Authenticated routes depend on `current_user`, and role-restricted routes use `require_roles`.
+Login returns a bearer token signed with `A6_SECRET_KEY`; the current token format is an application-specific signed token, not a standards-based OAuth or JWT implementation. Password hashes use PBKDF2-HMAC-SHA256. A login for an unknown or disabled account still verifies against a throwaway hash and carries the same random padding as a successful one, so response time does not reveal which usernames exist. Rate limiting is not implemented; add it in front of `/auth/login` before exposing the service broadly. Authenticated routes depend on `current_user`, and role-restricted routes use `require_roles`.
 
 Current roles are `admin`, `researcher`, and `viewer`. Keep authorization checks on the backend even when the frontend hides an action. The bootstrap account is created only when its configured username is absent; changing bootstrap environment values does not update an existing account.
 
