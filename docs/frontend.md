@@ -7,12 +7,27 @@ The client is a React 18 and TypeScript single-page application built with Vite.
 Key files:
 
 - `platform/frontend/src/main.tsx`: imports MDUI, registers the icon elements, initializes appearance, and mounts the app providers.
-- `platform/frontend/src/App.tsx`: authenticated application shell, routes, navigation, and current page views.
+- `platform/frontend/src/App.tsx`: session gate, route selection, page composition, and the assistant proposal hand-off. It should not grow page markup.
+- `platform/frontend/src/app/`: navigation table and page guards (`navigation.ts`), shared display formatters (`formatters.ts`), and the API-backed session hook (`useSession.ts`).
+- `platform/frontend/src/shell/`: application chrome. `AppShell.tsx` renders desktop and mobile navigation and top bars; `AppMenus.tsx` owns the theme, color, and account menus.
+- `platform/frontend/src/pages/`: one folder per page (`dashboard`, `datasets`, `import`, `workflow`, `jobs`, `models`, `predict`, `profile`, `admin`, `login`). A page owns its queries, local state, actions, and markup.
+- `platform/frontend/src/pages/datasets/panels/`: dataset overview, quality, distribution charts, signal analysis, record table, and channel-definition panels.
+- `platform/frontend/src/pages/import/`: the import wizard, field-mapping editor, processed-preview panel, and shared draft types.
+- `platform/frontend/src/pages/jobs/`: the jobs page (queries, selection, scroll behavior) plus `JobList` and `JobDetail` view slices.
+- `platform/frontend/src/components/`: shared MDUI primitives such as `Panel`, `Notice`, `MduiSelect`, `RecordActions`, `InsightList`, `ProgressDialog`, `Stat`, and `Metric`.
+- `platform/frontend/src/features/`: page-independent slices. `assistant/` contains the analysis-assistant panel and training-plan card; `evaluation/` contains confusion-matrix and multi-label evaluation views.
 - `platform/frontend/src/api/client.ts`: shared request helper, response types, validation for upload metadata, and upload functions.
 - `platform/frontend/src/appearance.ts`: color presets, light/dark/automatic mode, and local preference persistence.
 - `platform/frontend/src/styles.css`: global layout and component rules, responsive breakpoints, and GearSense spacing variables.
 
-Page views and shared UI helpers currently coexist in `App.tsx`. Keep state close to the page that owns it. Extract a component or module when it improves a real boundary, makes behavior reusable, or makes a large workflow easier to reason about. Avoid introducing a second styling system or duplicate API clients.
+### Page module rules
+
+- A page module may import shared components, API helpers, and formatters. It must not import another page's component, except where one page deliberately embeds another (the datasets page embeds `DatasetDetail`).
+- Shared components in `components/` are presentational and do not fetch data or read the session. Data fetching belongs to the page or to a dedicated feature slice.
+- Feature slices in `features/` may use the API client and shared components, but not page modules.
+- Keep state close to the page or feature that owns it. Reduce duplication by moving repeated controls up to `components/` or `shell/`, not by adding another styling or API system.
+- `JobsPage` owns the job queries and scroll behavior; `JobList` and `JobDetail` are its view slices. Derived evaluation rendering lives in `features/evaluation/`.
+- `DatasetDetail` owns dataset exploration state and queries; its panels under `datasets/panels/` are presentational. An import mapping editor receives state and setters from the wizard rather than fetching on its own.
 
 ## Data and Navigation
 

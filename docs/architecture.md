@@ -33,7 +33,12 @@ The production Compose stack uses Nginx to serve the built frontend and proxy AP
 
 | Area | Responsibility |
 | --- | --- |
-| `platform/frontend/src/App.tsx` | Application shell, navigation, page views, and UI workflows. |
+| `platform/frontend/src/App.tsx` | Session gate, route selection, page composition, and assistant proposal hand-off. |
+| `platform/frontend/src/shell/` | Application chrome: desktop and mobile navigation, top bars, theme and account menus. |
+| `platform/frontend/src/app/` | Navigation table, display formatters, and the session hook. |
+| `platform/frontend/src/pages/` | One directory per page; each page owns its queries, local state, and view markup. |
+| `platform/frontend/src/components/` | Shared MDUI primitives such as panel, notice, select bridge, record actions, and insights. |
+| `platform/frontend/src/features/` | Focused slices: the analysis assistant and evaluation views. |
 | `platform/frontend/src/api/client.ts` | API types, bearer-token attachment, request errors, and upload helpers. |
 | `platform/frontend/src/appearance.ts` | Theme and color-preset persistence and MDUI initialization. |
 | `platform/frontend/src/styles.css` | Layout rules, responsive behavior, spacing tokens, and component styling. |
@@ -59,7 +64,7 @@ Three registries are the intended extension points:
 - `app/ml/trainers/` — a new training route is a module exposing `(config, artifact_dir, progress, cancel)` and registered in `TRAINERS`; `app/ml/training.py` re-exports `train_ml` / `train_cnn` as the stable façade.
 - `app/services/` and `app/capabilities.py` — a new workflow step or assistant tool asks what a dataset supports, then calls an existing service instead of reimplementing a rule.
 
-The page views currently live together in `App.tsx`. Keep edits localized to the owning page and shared helpers; extract a component or module when it establishes a useful boundary or removes meaningful duplication. Experiments should call shared ML modules where practical and must not become runtime imports of the deployed application.
+Each page view lives in its own module under `platform/frontend/src/pages/`; `App.tsx` only resolves the session, chooses the page, and hands cross-page actions to it. Shared presentational primitives belong in `components/`, page-independent features in `features/`, and application chrome in `shell/`. Keep edits localized to the owning page and shared helpers; extract a component or module when it establishes a useful boundary or removes meaningful duplication. Experiments should call shared ML modules where practical and must not become runtime imports of the deployed application.
 
 ## Main Data Flows
 

@@ -4,7 +4,7 @@ This guide describes the conventions for changing GearSense. For a first local s
 
 ## Change Boundaries
 
-- Frontend behavior belongs in `platform/frontend/`. Keep API contracts in `src/api/client.ts`, appearance behavior in `src/appearance.ts`, and shared layout or visual rules in `src/styles.css`.
+- Frontend behavior belongs in `platform/frontend/`. Keep API contracts in `src/api/client.ts`, appearance behavior in `src/appearance.ts`, and shared layout or visual rules in `src/styles.css`. Put a page's queries and view in `src/pages/<page>/`, reusable MDUI primitives in `src/components/`, and shell chrome in `src/shell/`; `src/App.tsx` should stay a thin composition root.
 - HTTP endpoints belong in `platform/backend/app/api/v1/`. Keep public input and output shapes in `app/schemas/` and persistence definitions in `app/db/`.
 - Put format parsing and normalized dataset operations in `app/datasets/` or `app/storage/`. Keep reusable signal transforms, features, training, and inference in `app/ml/`.
 - Keep long-running training work in the job runner and worker path; do not perform a training run inside an API request handler.
