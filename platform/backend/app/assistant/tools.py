@@ -343,6 +343,56 @@ def validate_custom_code(kind: str, source: str, output_names: list[str] | None 
     raise DomainError(422, "code kind 必须是 feature 或 transform", code="CUSTOM_CODE_KIND_INVALID")
 
 
+def propose_plan_patch(
+    db: Session,
+    user: User,
+    version_id: str,
+    plan: dict,
+    patch: list[dict] | None = None,
+    notes: list[str] | None = None,
+) -> dict:
+    """Apply dot-path changes to a draft and validate the result."""
+    import copy
+
+    from app.contracts import PlanV2
+    from app.db.models import DatasetVersion
+
+    dataset = db.get(DatasetVersion, version_id)
+    if not dataset:
+        raise DomainError(404, "数据集版本不存在", code="DATASET_NOT_FOUND")
+    updated = copy.deepcopy(plan)
+    applied = []
+    for change in patch or []:
+        path = str(change.get("path") or "").strip(".")
+        if not path:
+            continue
+        cursor = updated
+        parts = path.split(".")
+        for part in parts[:-1]:
+            if isinstance(cursor, list):
+                cursor = cursor[int(part)]
+            else:
+                cursor = cursor.setdefault(part, {})
+        last = parts[-1]
+        if isinstance(cursor, list):
+            cursor[int(last)] = change.get("value")
+        else:
+            cursor[last] = change.get("value")
+        applied.append({"path": path, "value": change.get("value")})
+    candidate = PlanV2.model_validate({**updated, "dataset_version_id": version_id})
+    resolved = resolve_plan(candidate, snapshot_from_version(dataset), purpose="preview")
+    if resolved.blockers:
+        raise DomainError(422, resolved.blockers[0]["message"], code=resolved.blockers[0]["code"])
+    return {
+        "kind": "plan_patch",
+        "target": "plan",
+        "patch": applied,
+        "plan": candidate.model_dump(),
+        "preview": resolved.preview(),
+        "notes": notes or [],
+    }
+
+
 def propose_custom_code(kind: str, target: str, source: str, output_names: list[str] | None = None, notes: list[str] | None = None) -> dict:
     """Return a validated snippet as a proposal; execution stays with the user."""
     checked = validate_custom_code(kind, source, output_names)
@@ -361,6 +411,7 @@ TOOLS: dict[str, Callable[..., dict]] = {
     "preview_plan": preview_plan,
     "validate_custom_code": validate_custom_code,
     "propose_custom_code": propose_custom_code,
+    "propose_plan_patch": propose_plan_patch,
     "list_datasets": list_datasets,
     "dataset_card": dataset_card,
     "dataset_capabilities": dataset_capabilities,

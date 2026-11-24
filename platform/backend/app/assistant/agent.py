@@ -188,6 +188,17 @@ def build_agent(config: AssistantConfig) -> Agent[AssistantDeps, str]:
         return await _call(ctx, "validate_custom_code", {"kind": kind, "source": source, "output_names": output_names})
 
     @agent.tool
+    async def propose_plan_patch(
+        ctx: RunContext[AssistantDeps],
+        version_id: str,
+        plan: dict,
+        patch: list[dict],
+        notes: list[str] | None = None,
+    ) -> dict:
+        """按点路径修改草案并校验；只提案，不提交。"""
+        return await _call(ctx, "propose_plan_patch", {"version_id": version_id, "plan": plan, "patch": patch, "notes": notes})
+
+    @agent.tool
     async def propose_custom_code(
         ctx: RunContext[AssistantDeps],
         kind: str,
