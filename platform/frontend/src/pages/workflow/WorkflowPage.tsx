@@ -2,7 +2,13 @@ import { createElement, useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { request } from "../../api/client";
-import type { CustomCodeProposal, Dataset, TrainingPlanProposal } from "../../api/client";
+import type {
+  CustomCodeProposal,
+  Dataset,
+  PlanPatchProposal,
+  TrainingPlanProposal,
+} from "../../api/client";
+import type { Plan } from "./planTypes";
 import { MduiSelect } from "../../components/MduiSelect";
 import { Notice } from "../../components/Notice";
 import { Panel } from "../../components/Panel";
@@ -33,12 +39,16 @@ export function WorkflowPage({
   onSubmitted,
   appliedCode,
   onCodeApplied,
+  appliedPatch,
+  onPatchApplied,
 }: {
   onSubmitted: () => void;
   appliedPlan: TrainingPlanProposal | null;
   onPlanApplied: () => void;
   appliedCode: CustomCodeProposal | null;
   onCodeApplied: () => void;
+  appliedPatch: PlanPatchProposal | null;
+  onPatchApplied: () => void;
 }) {
   const location = useLocation();
   const [dataset, setDataset] = useState(
@@ -135,6 +145,20 @@ export function WorkflowPage({
         <>
           <div className="workflow-layout">
             <div className="workflow-editor">
+              {appliedPatch?.plan && (
+                <Notice tone="info">
+                  助手建议修改 {appliedPatch.patch?.length ?? 0} 处配置，且已通过预览校验。
+                  <mdui-button
+                    variant="text"
+                    onClick={() => {
+                      draft.setPlan(appliedPatch.plan as unknown as Plan);
+                      onPatchApplied();
+                    }}
+                  >
+                    应用配置修改
+                  </mdui-button>
+                </Notice>
+              )}
               {appliedCode && (
                 <Notice tone="info">
                   助手生成了一段{appliedCode.code_kind === "feature" ? "自定义特征" : "自定义变换"}代码。

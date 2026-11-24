@@ -377,6 +377,8 @@ export type PlanPatchProposal = {
   kind: "plan_patch";
   target?: string;
   patch?: Array<{ op: string; path: string; value?: unknown }>;
+  plan?: Record<string, any>;
+  preview?: Record<string, any>;
   notes: string[];
 };
 

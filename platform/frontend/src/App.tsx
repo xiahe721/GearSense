@@ -3,6 +3,7 @@ import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import type {
   CustomCodeProposal,
   ImportProposal,
+  PlanPatchProposal,
   Proposal,
   TrainingPlanProposal,
 } from "./api/client";
@@ -45,6 +46,8 @@ function App() {
     useState<TrainingPlanProposal | null>(null);
   const [assistantCode, setAssistantCode] =
     useState<CustomCodeProposal | null>(null);
+  const [assistantPatch, setAssistantPatch] =
+    useState<PlanPatchProposal | null>(null);
   const clearProposal = useCallback(() => setAssistantProposal(null), []);
   const clearPlan = useCallback(() => setAssistantPlan(null), []);
   const routePage = routeToPage(location.pathname);
@@ -72,11 +75,11 @@ function App() {
         setAssistantCode(proposal);
         return;
       }
-      if (proposal.kind !== "training_plan") {
-        // Plan-patch proposals are rendered inline; the user applies them in
-        // the owning step, never through the page router.
+      if (proposal.kind === "plan_patch") {
+        setAssistantPatch(proposal);
         return;
       }
+      if (proposal.kind !== "training_plan") return;
       setAssistantPlan(proposal);
       // Applied from a result page: take the user to the form it fills in.
       if (page !== "workflow") {
@@ -274,6 +277,8 @@ function App() {
             onPlanApplied={clearPlan}
             appliedCode={assistantCode}
             onCodeApplied={() => setAssistantCode(null)}
+            appliedPatch={assistantPatch}
+            onPatchApplied={() => setAssistantPatch(null)}
           />
         );
       case "jobs":
