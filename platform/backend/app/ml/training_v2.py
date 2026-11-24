@@ -116,12 +116,25 @@ def _search(estimator, space: dict[str, list[Any]], mode: str, budget: int, metr
 
     if mode == "none" or not space:
         return estimator, {}, None
-    cv = StratifiedKFold(n_splits=max(2, min(folds, int(min(np.bincount(y))))) if len(np.unique(y)) > 1 else 2, shuffle=True, random_state=seed)
+    # UI parameter names are estimator parameters; Pipeline scopes them under
+    # its final step unless the user already wrote a ``clf__`` prefix.
+    available = estimator.get_params()
+    mapped: dict[str, list[Any]] = {}
+    for key, values in space.items():
+        if key in available:
+            mapped[key] = values
+        elif f"clf__{key}" in available:
+            mapped[f"clf__{key}"] = values
+        else:
+            mapped[key] = values
+    if not mapped:
+        return estimator, {}, None
+    cv = StratifiedKFold(n_splits=max(2, min(folds, int(min(np.bincount(y)))) if len(np.unique(y)) > 1 else 2), shuffle=True, random_state=seed)
     common = dict(scoring=metric, cv=cv, n_jobs=1, refit=True)
     if mode == "grid":
-        search = GridSearchCV(estimator, space, **common)
+        search = GridSearchCV(estimator, mapped, **common)
     else:
-        search = RandomizedSearchCV(estimator, space, n_iter=max(1, budget), random_state=seed, **common)
+        search = RandomizedSearchCV(estimator, mapped, n_iter=max(1, budget), random_state=seed, **common)
     search.fit(X, y)
     return search.best_estimator_, dict(search.best_params_), float(search.best_score_)
 
