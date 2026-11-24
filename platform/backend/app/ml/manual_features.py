@@ -1,43 +1,26 @@
 """Full manual feature library (time, frequency, and envelope domains).
 
-The feature set is derived from a :class:`~app.ml.dataset_spec.DatasetSpec`:
-
-* time-domain statistics for every channel;
-* frequency and envelope statistics for channels that observe vibration
-  (``analysis_channels``);
-* frequency bands that scale to the dataset's analysis bandwidth, so the same
-  feature family is meaningful for 5.12 kHz and 12.8 kHz acquisitions.
-
-The A6 preset (8 channels, 2 kHz analysis band) still yields the historical
-202 features with unchanged names.
+The feature set is derived from a ``DatasetSpec`` and an optional group
+configuration.  With no configuration it keeps the historical 202-feature A6
+layout; with one it honours selected feature keys, custom frequency edges, and
+an envelope band.  The A6 preset itself is no longer a special case here.
 """
 
 from __future__ import annotations
+
+from typing import Any, Mapping
 
 import numpy as np
 
 from app.ml.dataset_spec import DatasetSpec
 
 TIME_FEATS: tuple[str, ...] = (
-    "mean",
-    "std",
-    "rms",
-    "skew",
-    "kurtosis",
-    "peak",
-    "p2p",
-    "crest",
-    "impulse",
-    "clearance",
-    "shape",
-    "zcr",
-    "entropy",
+    "mean", "std", "rms", "skew", "kurtosis", "peak", "p2p", "crest",
+    "impulse", "clearance", "shape", "zcr", "entropy",
 )
 FREQ_SCALARS: tuple[str, ...] = ("dom_freq", "spec_centroid", "spec_spread", "spec_entropy")
 ENV_FEATS: tuple[str, ...] = ("env_mean", "env_std", "env_kurt", "env_dom_freq", "env_entropy")
 
-#: band boundaries as fractions of the analysis bandwidth; the A6 preset
-#: (2 kHz) reproduces the historical 200/500/1000/1500/2000 Hz bands
 BAND_FRACTIONS: tuple[float, ...] = (0.1, 0.25, 0.5, 0.75, 1.0)
 
 GROUPS: tuple[tuple[str, str], ...] = (
@@ -47,8 +30,43 @@ GROUPS: tuple[tuple[str, str], ...] = (
 )
 
 
+def _group_config(config: Mapping[str, Any] | None, group_id: str) -> dict[str, Any]:
+    for item in (config or {}).get("groups") or []:
+        if str(item.get("id")) == group_id and item.get("enabled", True):
+            return dict(item)
+    return {}
+
+
+def _enabled(config: Mapping[str, Any] | None, group_id: str) -> bool:
+    if config is None:
+        return True
+    return bool(_group_config(config, group_id)) and bool(_group_config(config, group_id).get("enabled", True))
+
+
+def _selected(defaults: tuple[str, ...], configured: list[str] | None) -> tuple[str, ...]:
+    if not configured:
+        return defaults
+    return tuple(key for key in defaults if key in configured)
+
+
+def _band_edges(config: dict[str, Any], band_limit_hz: float) -> tuple[tuple[float, float], ...]:
+    params = dict(config.get("params") or {})
+    raw = params.get("bands")
+    if raw:
+        edges: list[tuple[float, float]] = []
+        for value in raw:
+            try:
+                low, high = float(value[0]), float(value[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if low < high and 0 <= low and high <= band_limit_hz:
+                edges.append((low, high))
+        if edges:
+            return tuple(edges)
+    return band_edges(band_limit_hz)
+
+
 def band_edges(band_limit_hz: float) -> tuple[tuple[float, float], ...]:
-    """Return the analysis bands as absolute ``(low, high)`` Hz pairs."""
     edges: list[tuple[float, float]] = []
     previous = 0.0
     for fraction in BAND_FRACTIONS:
@@ -63,35 +81,60 @@ def _edge_label(value: float) -> str:
 
 
 def band_names(band_limit_hz: float) -> tuple[str, ...]:
-    return tuple(
-        f"band_{_edge_label(low)}_{_edge_label(high)}"
-        for low, high in band_edges(band_limit_hz)
-    )
+    return tuple(f"band_{_edge_label(low)}_{_edge_label(high)}" for low, high in band_edges(band_limit_hz))
 
 
 def frequency_keys(band_limit_hz: float) -> tuple[str, ...]:
     return (*FREQ_SCALARS, *band_names(band_limit_hz))
 
 
-def layout(spec: DatasetSpec) -> tuple[tuple[str, int, str], ...]:
-    """``(group, channel index, feature key)`` for every feature, in order."""
+def _group_channels(config: dict[str, Any], spec: DatasetSpec, group_id: str, *, analysis_only: bool = False) -> tuple[int, ...]:
+    configured = [int(value) for value in config.get("channels") or []]
+    allowed = [channel.index for channel in (spec.analysis_channels if analysis_only else spec.channels)]
+    if configured:
+        return tuple(value for value in configured if value in allowed)
+    return tuple(allowed)
+
+
+def _configured_frequency_keys(config: dict[str, Any], band_limit_hz: float) -> tuple[str, ...]:
+    scalars = _selected(FREQ_SCALARS, config.get("features"))
+    edges = _band_edges(config, band_limit_hz)
+    return (*scalars, *(f"band_{_edge_label(low)}_{_edge_label(high)}" for low, high in edges))
+
+
+def _configured_envelope_keys(config: dict[str, Any]) -> tuple[str, ...]:
+    return _selected(ENV_FEATS, config.get("features"))
+
+
+def layout(spec: DatasetSpec, config: Mapping[str, Any] | None = None) -> tuple[tuple[str, int, str], ...]:
+    """``(group, channel index, feature key)`` for every enabled feature, in order."""
     plan: list[tuple[str, int, str]] = []
-    for channel in spec.channels:
-        plan.extend(("time", channel.index, key) for key in TIME_FEATS)
-    keys = frequency_keys(spec.band_limit_hz)
-    for channel in spec.analysis_channels:
-        plan.extend(("frequency", channel.index, key) for key in keys)
-    for channel in spec.analysis_channels:
-        plan.extend(("envelope", channel.index, key) for key in ENV_FEATS)
+    time_config = _group_config(config, "time")
+    frequency_config = _group_config(config, "frequency")
+    envelope_config = _group_config(config, "envelope")
+    if config is None:
+        time_config = frequency_config = envelope_config = {"id": "default", "enabled": True, "features": [], "params": {}}
+    if _enabled(config, "time"):
+        time_keys = _selected(TIME_FEATS, time_config.get("features"))
+        for channel_index in _group_channels(time_config, spec, "time"):
+            plan.extend(("time", channel_index, key) for key in time_keys)
+    if _enabled(config, "frequency"):
+        keys = _configured_frequency_keys(frequency_config, spec.band_limit_hz)
+        for channel_index in _group_channels(frequency_config, spec, "frequency", analysis_only=True):
+            plan.extend(("frequency", channel_index, key) for key in keys)
+    if _enabled(config, "envelope"):
+        keys = _configured_envelope_keys(envelope_config)
+        for channel_index in _group_channels(envelope_config, spec, "envelope", analysis_only=True):
+            plan.extend(("envelope", channel_index, key) for key in keys)
     return tuple(plan)
 
 
-def names(spec: DatasetSpec) -> tuple[str, ...]:
+def names(spec: DatasetSpec, config: Mapping[str, Any] | None = None) -> tuple[str, ...]:
     labels = {channel.index: label for channel, label in zip(spec.channels, spec.feature_labels())}
-    return tuple(f"{key}_{labels[index]}" for _, index, key in layout(spec))
+    return tuple(f"{key}_{labels[index]}" for _, index, key in layout(spec, config))
 
 
-def _time_values(x: np.ndarray) -> list[float]:
+def _time_values(x: np.ndarray) -> dict[str, float]:
     n = x.size
     mean = float(x.mean())
     centered = x - mean
@@ -115,25 +158,10 @@ def _time_values(x: np.ndarray) -> list[float]:
     probability = histogram / max(histogram.sum(), 1)
     probability = probability[probability > 0]
     entropy = float(-(probability * np.log(probability)).sum())
-    return [
-        mean,
-        std,
-        rms,
-        skew,
-        kurtosis,
-        peak,
-        peak_to_peak,
-        crest,
-        impulse,
-        clearance,
-        shape,
-        zero_crossings,
-        entropy,
-    ]
+    return dict(zip(TIME_FEATS, [mean, std, rms, skew, kurtosis, peak, peak_to_peak, crest, impulse, clearance, shape, zero_crossings, entropy]))
 
 
 def _hilbert_envelope(x: np.ndarray) -> np.ndarray:
-    """Analytic-signal envelope via FFT, so SciPy is not required."""
     size = x.size
     spectrum = np.fft.fft(x)
     window = np.zeros(size)
@@ -144,7 +172,7 @@ def _hilbert_envelope(x: np.ndarray) -> np.ndarray:
     return np.abs(np.fft.ifft(spectrum * window))
 
 
-def _frequency_values(x: np.ndarray, sample_rate_hz: float, spec: DatasetSpec) -> list[float]:
+def _frequency_values(x: np.ndarray, sample_rate_hz: float, spec: DatasetSpec, config: dict[str, Any]) -> dict[str, float]:
     size = x.size
     centered = x - x.mean()
     window = np.hanning(size)
@@ -152,25 +180,32 @@ def _frequency_values(x: np.ndarray, sample_rate_hz: float, spec: DatasetSpec) -
     frequencies = np.fft.rfftfreq(size, 1.0 / sample_rate_hz)
     power = amplitude**2
     total = float(power.sum()) or 1.0
-
     dominant = float(frequencies[int(np.argmax(power))])
     probability = power / total
     centroid = float((frequencies * probability).sum())
     spread = float(np.sqrt(((frequencies - centroid) ** 2 * probability).sum()))
     nonzero = probability[probability > 0]
     entropy = float(-(nonzero * np.log(nonzero)).sum())
-    bands = [
-        float(power[(frequencies >= low) & (frequencies < high)].sum() / total)
-        for low, high in band_edges(spec.band_limit_hz)
-    ]
-    return [dominant, centroid, spread, entropy, *bands]
+    result = dict(zip(FREQ_SCALARS, [dominant, centroid, spread, entropy]))
+    for low, high in _band_edges(config, spec.band_limit_hz):
+        result[f"band_{_edge_label(low)}_{_edge_label(high)}"] = float(
+            power[(frequencies >= low) & (frequencies < high)].sum() / total
+        )
+    return result
 
 
-def _envelope_values(x: np.ndarray, sample_rate_hz: float) -> list[float]:
+def _envelope_values(x: np.ndarray, sample_rate_hz: float, config: dict[str, Any]) -> dict[str, float]:
     size = x.size
+    params = dict(config.get("params") or {})
+    band = params.get("band_hz")
+    if band:
+        low, high = float(band[0]), float(band[1])
+        spectrum = np.fft.rfft(x - x.mean())
+        frequencies = np.fft.rfftfreq(size, 1.0 / sample_rate_hz)
+        spectrum[(frequencies < low) | (frequencies > high)] = 0
+        x = np.fft.irfft(spectrum, n=size)
     window = np.hanning(size)
     envelope = _hilbert_envelope(x - x.mean())
-    # The mean is taken before centering on purpose: it is the envelope level.
     envelope_mean = float(envelope.mean())
     envelope = envelope - envelope_mean
     amplitude = np.abs(np.fft.rfft(envelope * window)) / size * 2.0
@@ -180,33 +215,45 @@ def _envelope_values(x: np.ndarray, sample_rate_hz: float) -> list[float]:
     nonzero = probability[probability > 0]
     frequencies = np.fft.rfftfreq(size, 1.0 / sample_rate_hz)
     std = float(envelope.std())
-    return [
-        envelope_mean,
-        std,
-        float(((envelope - envelope.mean()) ** 4).mean() / max(std**4, 1e-30) - 3.0),
-        float(frequencies[int(np.argmax(power))]),
-        float(-(nonzero * np.log(nonzero)).sum()),
-    ]
+    return dict(
+        zip(
+            ENV_FEATS,
+            [
+                envelope_mean,
+                std,
+                float(((envelope - envelope.mean()) ** 4).mean() / max(std**4, 1e-30) - 3.0),
+                float(frequencies[int(np.argmax(power))]),
+                float(-(nonzero * np.log(nonzero)).sum()),
+            ],
+        )
+    )
 
 
-def extract(segment: np.ndarray, spec: DatasetSpec) -> np.ndarray:
-    """Compute every manual feature of one window ``(samples, channels)``."""
+def extract(segment: np.ndarray, spec: DatasetSpec, config: Mapping[str, Any] | None = None) -> np.ndarray:
+    """Compute every enabled feature of one window ``(samples, channels)``."""
     if segment.ndim != 2 or segment.shape[1] != spec.channel_count:
         actual = segment.shape[1] if segment.ndim == 2 else 0
-        raise ValueError(
-            f"信号窗口有 {actual} 个通道，但数据集定义为 {spec.channel_count} 个通道"
-        )
+        raise ValueError(f"信号窗口有 {actual} 个通道，但数据集定义为 {spec.channel_count} 个通道")
+    groups = {
+        str(item.get("id")): item for item in (config or {}).get("groups") or []
+    } if config is not None else {}
+    time_config = groups.get("time", {"enabled": True, "features": [], "params": {}})
+    frequency_config = groups.get("frequency", {"enabled": True, "features": [], "params": {}})
+    envelope_config = groups.get("envelope", {"enabled": True, "features": [], "params": {}})
     values: list[float] = []
-    for channel in spec.channels:
-        values.extend(_time_values(segment[:, channel.index].astype(np.float64)))
-    for channel in spec.analysis_channels:
-        values.extend(
-            _frequency_values(
-                segment[:, channel.index].astype(np.float64), spec.sample_rate_hz, spec
-            )
-        )
-    for channel in spec.analysis_channels:
-        values.extend(
-            _envelope_values(segment[:, channel.index].astype(np.float64), spec.sample_rate_hz)
-        )
+    if config is None or _enabled(config, "time"):
+        selected_time = _selected(TIME_FEATS, time_config.get("features"))
+        for channel_index in _group_channels(time_config, spec, "time"):
+            row = _time_values(segment[:, channel_index].astype(np.float64))
+            values.extend(row[key] for key in selected_time)
+    if config is None or _enabled(config, "frequency"):
+        selected_frequency = _configured_frequency_keys(frequency_config, spec.band_limit_hz)
+        for channel_index in _group_channels(frequency_config, spec, "frequency", analysis_only=True):
+            row = _frequency_values(segment[:, channel_index].astype(np.float64), spec.sample_rate_hz, spec, frequency_config)
+            values.extend(row[key] for key in selected_frequency)
+    if config is None or _enabled(config, "envelope"):
+        selected_envelope = _configured_envelope_keys(envelope_config)
+        for channel_index in _group_channels(envelope_config, spec, "envelope", analysis_only=True):
+            row = _envelope_values(segment[:, channel_index].astype(np.float64), spec.sample_rate_hz, envelope_config)
+            values.extend(row[key] for key in selected_envelope)
     return np.asarray(values, dtype=np.float64)

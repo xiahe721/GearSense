@@ -5,6 +5,7 @@ from app.config import settings
 from app.db.models import Job
 from app.db.session import SessionLocal
 from app.jobs.queue import event
+from app.ml.training_v2 import train_v2
 from app.ml.trainers import train
 from app.storage.object_store import enabled as object_storage_enabled, upload_file
 
@@ -17,7 +18,8 @@ def run(job_id: str):
         if current and current.cancel_requested: raise RuntimeError("任务已取消")
         if current: current.progress = value; current.stage = stage; current.updated_at = datetime.now(timezone.utc); db.commit()
     try:
-        result = train(job.config, settings.data_root / "artifacts" / "runs" / job_id, progress, cancel)
+        runner = train_v2 if int((job.config or {}).get("schema_version") or 0) >= 2 else train
+        result = runner(job.config, settings.data_root / "artifacts" / "runs" / job_id, progress, cancel)
         if object_storage_enabled():
             local_artifact = Path(result["artifact_uri"])
             result["artifact_uri"] = upload_file(local_artifact, f"artifacts/runs/{job_id}/{local_artifact.name}")

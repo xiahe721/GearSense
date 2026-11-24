@@ -160,7 +160,7 @@ class LabelParsingTest(unittest.TestCase):
         for combination in {tuple(ml.labels_for_row(row)) for row in split}:
             train_files = {row["file"] for row in split if row["split"] == "train" and tuple(ml.labels_for_row(row)) == combination}
             test_files = {row["file"] for row in split if row["split"] == "test" and tuple(ml.labels_for_row(row)) == combination}
-            validation_files = {row["file"] for row in split if row["split"] == "val" and tuple(ml.labels_for_row(row)) == combination}
+            validation_files = {row["file"] for row in split if row["split"] == "validation" and tuple(ml.labels_for_row(row)) == combination}
             self.assertFalse(train_files & test_files)
             self.assertFalse(train_files & validation_files)
             self.assertFalse(test_files & validation_files)

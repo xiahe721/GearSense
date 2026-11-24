@@ -12,6 +12,7 @@ from app.db.session import get_db
 from app.errors import DomainError
 from app.ml import multilabel as ml_labels, wavelet
 from app.ml.dataset_spec import DatasetSpec, DatasetSpecError
+from app.ml.feature_plan import feature_plan_from_metadata
 from app.ml.feature_registry import FeatureSelection, selection_from_metadata
 from app.ml.preprocessing import preprocess_segment
 from app.storage.object_store import download_uri
@@ -66,15 +67,14 @@ def _input_matrix(payload: PredictionRequest, spec: DatasetSpec) -> np.ndarray:
     return values
 
 
-def _predict_ml(payload: dict, values: np.ndarray) -> list[int]:
+def _predict_ml(payload: dict, values: np.ndarray, preprocessing: str):
+    from app.ml.inference import predict_feature_windows
+
     try:
-        selection: FeatureSelection = selection_from_metadata(payload["feature_spec"])
+        plan = feature_plan_from_metadata(payload["feature_spec"])
     except ValueError as exc:
         raise DomainError(409, f"模型特征定义不可用：{exc}", code="MODEL_SPEC_INVALID") from exc
-    features = selection.extract(values).reshape(1, -1)
-    if features.shape[1] != selection.dimension:
-        raise DomainError(409, "模型特征维度与特征定义不一致，请重新训练模型", code="MODEL_DIMENSION_MISMATCH")
-    return payload["model"].predict(features).tolist()
+    return predict_feature_windows(payload, values, preprocessing, plan)
 
 
 def _predict_cnn(payload: dict, values: np.ndarray) -> list[int]:
@@ -179,7 +179,7 @@ def predict(payload: PredictionRequest, user: User = Depends(current_user), db: 
     except DatasetSpecError as exc:
         raise DomainError(409, f"模型特征定义不可用：{exc}", code="MODEL_SPEC_INVALID") from exc
     values = _input_matrix(payload, spec)
-    preprocessing = trained.get("preprocessing") or "dataset_default"
+    preprocessing = trained.get("preprocessing_chain") or trained.get("preprocessing") or "dataset_default"
     if trained.get("task_type") == "multilabel":
         try:
             result = _predict_multilabel(trained, values, preprocessing, payload.window_ratio)
@@ -198,15 +198,17 @@ def predict(payload: PredictionRequest, user: User = Depends(current_user), db: 
         )
     else:
         try:
-            processed = preprocess_segment(values, preprocessing)
-            prediction = _predict_cnn(trained, processed) if "state_dict" in trained else _predict_ml(trained, processed)
+            if "state_dict" in trained:
+                prediction = {"prediction": _predict_cnn(trained, values), "class_names": trained.get("classes") or []}
+            else:
+                prediction = _predict_ml(trained, values, preprocessing).to_dict()
         except DomainError:
             raise
         except Exception as exc:
             raise DomainError(422, f"推理失败: {exc}", code="PREDICTION_FAILED") from exc
         result = {
-            "prediction": prediction,
-            "class_names": (model.metadata_json or {}).get("classes") or trained.get("classes") or [],
+            **prediction,
+            "class_names": (model.metadata_json or {}).get("classes") or trained.get("classes") or prediction.get("class_names") or [],
             "model_id": model.id,
             "feature_mode": trained["feature_spec"].get("family"),
             "feature_count": trained["feature_spec"].get("feature_count"),

@@ -71,10 +71,10 @@ class FeatureFamily:
     def unsupported_reason(self, spec: DatasetSpec) -> str:
         raise NotImplementedError
 
-    def layout(self, spec: DatasetSpec) -> FeatureLayout:
+    def layout(self, spec: DatasetSpec, config: Mapping[str, Any] | None = None) -> FeatureLayout:
         raise NotImplementedError
 
-    def extract(self, segment: np.ndarray, spec: DatasetSpec) -> np.ndarray:
+    def extract(self, segment: np.ndarray, spec: DatasetSpec, config: Mapping[str, Any] | None = None) -> np.ndarray:
         raise NotImplementedError
 
 
@@ -113,11 +113,11 @@ class CompactFamily(FeatureFamily):
             f"当前数据集有 {spec.channel_count} 个通道且角色不同。请改用“完整手工特征”。"
         )
 
-    def layout(self, spec: DatasetSpec) -> FeatureLayout:
+    def layout(self, spec: DatasetSpec, config: Mapping[str, Any] | None = None) -> FeatureLayout:
         names = tuple(build_feature_names())
         return FeatureLayout(names=names, slots=_COMPACT_SLOTS)
 
-    def extract(self, segment: np.ndarray, spec: DatasetSpec) -> np.ndarray:
+    def extract(self, segment: np.ndarray, spec: DatasetSpec, config: Mapping[str, Any] | None = None) -> np.ndarray:
         return seg_features(segment, spec.sample_rate_hz)
 
 
@@ -134,15 +134,15 @@ class ManualFamily(FeatureFamily):
     def unsupported_reason(self, spec: DatasetSpec) -> str:
         return "数据集没有可用通道，无法计算手工特征"
 
-    def layout(self, spec: DatasetSpec) -> FeatureLayout:
+    def layout(self, spec: DatasetSpec, config: Mapping[str, Any] | None = None) -> FeatureLayout:
         slots = tuple(
             FeatureSlot(group, channel, feature)
-            for group, channel, feature in manual_features.layout(spec)
+            for group, channel, feature in manual_features.layout(spec, config)
         )
-        return FeatureLayout(names=manual_features.names(spec), slots=slots)
+        return FeatureLayout(names=manual_features.names(spec, config), slots=slots)
 
-    def extract(self, segment: np.ndarray, spec: DatasetSpec) -> np.ndarray:
-        return manual_features.extract(segment, spec)
+    def extract(self, segment: np.ndarray, spec: DatasetSpec, config: Mapping[str, Any] | None = None) -> np.ndarray:
+        return manual_features.extract(segment, spec, config)
 
 
 class CompoundFamily(FeatureFamily):
@@ -163,14 +163,14 @@ class CompoundFamily(FeatureFamily):
     def unsupported_reason(self, spec: DatasetSpec) -> str:
         return "数据集没有可用通道，无法计算复合故障特征"
 
-    def layout(self, spec: DatasetSpec) -> FeatureLayout:
+    def layout(self, spec: DatasetSpec, config: Mapping[str, Any] | None = None) -> FeatureLayout:
         slots = tuple(
             FeatureSlot(group, channel, feature)
             for group, channel, feature in compound_features.layout(spec)
         )
         return FeatureLayout(names=compound_features.names(spec), slots=slots)
 
-    def extract(self, segment: np.ndarray, spec: DatasetSpec) -> np.ndarray:
+    def extract(self, segment: np.ndarray, spec: DatasetSpec, config: Mapping[str, Any] | None = None) -> np.ndarray:
         return compound_features.extract(segment, spec)
 
 
@@ -261,14 +261,15 @@ class FeatureSelection:
     channels: tuple[int, ...]
     indices: tuple[int, ...]
     names: tuple[str, ...]
+    config: Mapping[str, Any] | None = None
 
     @property
     def dimension(self) -> int:
         return len(self.names)
 
     def extract(self, segment: np.ndarray) -> np.ndarray:
-        values = np.asarray(self.family.extract(segment, self.spec))
-        if values.shape[0] != len(self.family.layout(self.spec).names):
+        values = np.asarray(self.family.extract(segment, self.spec, self.config))
+        if values.shape[0] != len(self.family.layout(self.spec, self.config).names):
             raise ValueError("特征提取结果与特征名称数量不一致")
         return values[list(self.indices)]
 
@@ -288,6 +289,7 @@ def resolve_selection(
     spec: DatasetSpec,
     groups: Iterable[str] | None = None,
     channels: Iterable[int] | None = None,
+    config: Mapping[str, Any] | None = None,
 ) -> FeatureSelection:
     """Validate a feature request against a dataset and freeze the result."""
     family = feature_family(mode)
@@ -299,7 +301,7 @@ def resolve_selection(
         raise FeatureSelectionError(family.unsupported_reason(spec))
     selected_groups = _normalise_groups(family, groups)
     selected_channels = _normalise_channels(spec, channels)
-    layout = family.layout(spec)
+    layout = family.layout(spec, config)
     indices, names = layout.select(selected_groups, selected_channels)
     if not indices:
         raise FeatureSelectionError("当前特征组与通道组合没有产生任何特征，请调整选择")
@@ -314,6 +316,7 @@ def resolve_selection(
         channels=selected_channels,
         indices=indices,
         names=names,
+        config=config,
     )
 
 

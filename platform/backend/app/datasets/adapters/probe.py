@@ -61,6 +61,10 @@ def probe_path(path: Path, dataset_name: str = "") -> dict[str, Any]:
         hints = [{"id": "mcc5_thu_gearbox", "name": "MCC5-THU Gearbox Benchmark", "confidence": 0.9, "sample_rate_hz": 12800, "channels": ["speed", "torque", "motor_x", "motor_y", "motor_z", "gearbox_x", "gearbox_y", "gearbox_z"], "fault_tokens": ["gear_pitting", "gear_wear", "teeth_break", "teeth_crack", "inner_race", "outer_race"]}]
     return {"files": result, "tree": tree, "supported_suffixes": sorted(SUPPORTED_SUFFIXES), "file_count": len(result), "tree_file_count": sum(entry["type"] == "file" for entry in tree), "hints": hints}
 
+#: A compressed member is never read whole beyond this size during probing.
+MAX_PROBE_MEMBER_BYTES = 64 * 1024 * 1024
+
+
 def probe_zip(path: Path, dataset_name: str = "") -> dict[str, Any]:
     result: list[dict[str, Any]] = []
     tree: list[dict[str, Any]] = []
@@ -76,6 +80,10 @@ def probe_zip(path: Path, dataset_name: str = "") -> dict[str, Any]:
             if is_dir or suffix not in SUPPORTED_SUFFIXES or name.startswith("__MACOSX/") or Path(name).name.startswith("._"):
                 continue
             entry: dict[str, Any] = {"file": name, "kind": suffix.lstrip("."), "size_bytes": info.file_size}
+            if info.file_size > MAX_PROBE_MEMBER_BYTES:
+                entry["error"] = f"文件超过探测上限 {MAX_PROBE_MEMBER_BYTES // (1024 * 1024)} MB，已跳过"
+                result.append(entry)
+                continue
             try:
                 if suffix in TEXT_SUFFIXES:
                     with archive.open(info) as stream:

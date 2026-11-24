@@ -16,10 +16,11 @@ from app.db.models import DatasetVersion, Job, RegisteredModel, User, Workflow
 from app.errors import DomainError, message_for_validation
 from app.insights import run_card
 from app.jobs.queue import enqueue, event
+from app.ml.plan_resolver import resolve_plan, snapshot_from_version
 from app.ml.dataset_spec import DatasetSpecError, dataset_spec_from_config
 from app.ml.feature_registry import FeatureSelectionError, resolve_channels, resolve_selection
 from app.ml.multilabel import CANDIDATE_MODELS
-from app.schemas.api import JobRequest
+from app.schemas.api import JobCreateRequest, JobRequest
 
 
 def view(job: Job) -> dict:
@@ -55,11 +56,42 @@ def validate_feature_request(config: dict) -> None:
         raise DomainError(422, str(exc), code="FEATURE_SELECTION_INVALID") from exc
 
 
+def summary(job: Job) -> dict:
+    config = dict(job.config or {})
+    plan = config.get("plan") or {}
+    snapshot = config.get("dataset_snapshot") or {}
+    result = dict(job.result or {})
+    task_type = (plan.get("task") or {}).get("type") or config.get("task_type") or "single"
+    model_id = (plan.get("model") or {}).get("model_id") or config.get("model_id")
+    return {
+        "id": job.id,
+        "kind": job.kind,
+        "status": job.status,
+        "progress": job.progress,
+        "stage": job.stage,
+        "name": config.get("name") or plan.get("name") or job.id,
+        "dataset_name": snapshot.get("name") or config.get("dataset_name"),
+        "task_type": task_type,
+        "model": result.get("model") or model_id,
+        "config": {
+            "name": config.get("name") or plan.get("name") or job.id,
+            "dataset_id": snapshot.get("dataset_id"),
+            "dataset_name": snapshot.get("name") or config.get("dataset_name"),
+            "model_id": model_id,
+            "task_type": task_type,
+        },
+        "created_at": job.created_at,
+        "updated_at": job.updated_at,
+        "owner_id": job.owner_id,
+        "cancel_requested": job.cancel_requested,
+    }
+
+
 def list_for(db: Session, user: User) -> list[dict]:
     query = select(Job).order_by(Job.created_at.desc())
     if user.role != "admin":
         query = query.where(Job.owner_id == user.id)
-    return [view(x) for x in db.scalars(query).all()]
+    return [summary(x) for x in db.scalars(query).all()]
 
 
 def owned(db: Session, job_id: str, user: User) -> Job:
@@ -67,6 +99,36 @@ def owned(db: Session, job_id: str, user: User) -> Job:
     if not job or (job.owner_id != user.id and user.role != "admin"):
         raise DomainError(404, "任务不存在", code="JOB_NOT_FOUND")
     return job
+
+
+def create_v2(payload: JobCreateRequest, db: Session, user: User) -> dict:
+    dataset = db.get(DatasetVersion, payload.plan.dataset_version_id)
+    if not dataset:
+        raise DomainError(404, "数据集版本不存在", code="DATASET_NOT_FOUND")
+    if payload.workflow_id:
+        workflow = db.get(Workflow, payload.workflow_id)
+        if not workflow or (workflow.owner_id != user.id and user.role != "admin"):
+            raise DomainError(404, "工作流不存在", code="WORKFLOW_NOT_FOUND")
+    snapshot = snapshot_from_version(dataset)
+    try:
+        resolved = resolve_plan(payload.plan, snapshot, purpose="submit")
+    except DomainError:
+        raise
+    if resolved.blockers:
+        first = resolved.blockers[0]
+        raise DomainError(422, first["message"], code=first["code"])
+    config = {
+        "schema_version": 2,
+        "name": payload.name,
+        "plan": payload.plan.model_dump(),
+        "dataset_snapshot": snapshot.model_dump(),
+    }
+    job = Job(id=uuid.uuid4().hex, config=config, owner_id=user.id, stage="排队中")
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    enqueue(job.id)
+    return view(job)
 
 
 def create(payload: JobRequest, db: Session, user: User) -> dict:

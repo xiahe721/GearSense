@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from app.auth.dependencies import current_user, require_roles
 from app.db.models import User
 from app.db.session import get_db
-from app.schemas.api import JobRequest, RenameItemRequest
+from app.schemas.api import JobCreateRequest, JobRequest, RenameItemRequest
 from app.services import jobs as jobs_service
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
@@ -17,8 +17,8 @@ def list_jobs(user: User = Depends(current_user), db: Session = Depends(get_db))
 
 
 @router.post("")
-def create_job(payload: JobRequest, user: User = Depends(require_roles("admin", "researcher")), db: Session = Depends(get_db)):
-    return jobs_service.create(payload, db, user)
+def create_job(payload: JobCreateRequest, user: User = Depends(require_roles("admin", "researcher")), db: Session = Depends(get_db)):
+    return jobs_service.create_v2(payload, db, user)
 
 
 @router.get("/{job_id}")

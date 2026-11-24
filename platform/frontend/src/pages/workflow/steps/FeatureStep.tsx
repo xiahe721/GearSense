@@ -1,0 +1,172 @@
+import { useState } from "react";
+import type { FeatureGroupSpec, Plan, PlanSchema } from "../planTypes";
+import { groupDefaults } from "../planDefaults";
+import { MduiSegmented } from "../controls/MduiSegmented";
+import { ParamField } from "../controls/ParamField";
+import { CodeField } from "../controls/CodeField";
+import { Notice } from "../../../components/Notice";
+
+export function FeatureStep({
+  schema,
+  plan,
+  update,
+}: {
+  schema: PlanSchema;
+  plan: Plan;
+  update: (mutator: (draft: Plan) => void) => void;
+}) {
+  const features = plan.representation.features;
+  const [outputNames, setOutputNames] = useState((features?.custom?.output_names ?? []).join(", "));
+  if (!features) return <Notice tone="error">当前不是特征路线，请返回上一步切换表征方式。</Notice>;
+  const familyDef = schema.representations.find((item) => item.id === "features")?.families?.find((item) => item.id === features.family);
+
+  function setFamily(value: string) {
+    update((draft) => {
+      if (!draft.representation.features) return;
+      draft.representation.features.family = value as "manual" | "compound" | "custom";
+      draft.representation.features.groups = groupDefaults(schema, value);
+      draft.representation.features.custom = value === "custom"
+        ? { language: "python", api_version: 1, source: "", output_names: [], sha256: null }
+        : null;
+      draft.model.model_id = value === "compound" ? "random_forest" : "random_forest";
+    });
+  }
+
+  function setGroup(index: number, mutator: (group: FeatureGroupSpec) => void) {
+    update((draft) => {
+      const group = draft.representation.features?.groups[index];
+      if (group) mutator(group);
+    });
+  }
+
+  return (
+    <div className="form">
+      <label className="native-field"><span>特征族</span></label>
+      <MduiSegmented value={features.family} onChange={setFamily}>
+        {(schema.representations.find((item) => item.id === "features")?.families ?? []).map((family) => (
+          <mdui-segmented-button key={family.id} value={family.id}>
+            {family.label}
+          </mdui-segmented-button>
+        ))}
+      </MduiSegmented>
+
+      {features.family === "custom" ? (
+        <>
+          <Notice tone="info">自定义特征按窗口执行。代码必须返回 dict，键与下面的 output names 一致；维度自动计算。</Notice>
+          <mdui-text-field
+            label="输出名（逗号分隔）"
+            variant="outlined"
+            value={outputNames}
+            onInput={(event) => {
+              const value = (event.target as HTMLInputElement).value;
+              setOutputNames(value);
+              const names = value.split(",").map((item) => item.trim()).filter(Boolean);
+              update((draft) => {
+                if (draft.representation.features?.custom) draft.representation.features.custom.output_names = names;
+              });
+            }}
+          />
+          <CodeField
+            value={features.custom?.source ?? ""}
+            placeholder={'def extract(x, fs, meta):\n    return {"crest": float(np.max(np.abs(x[:, 0])))}'}
+            onChange={(source) => update((draft) => {
+              if (draft.representation.features?.custom) draft.representation.features.custom.source = source;
+            })}
+          />
+        </>
+      ) : (
+        <>
+          <div className="channel-matrix">
+            <div className="channel-matrix-head">组 / 通道</div>
+            {schema.dataset.channels.map((channel) => (
+              <div className="channel-matrix-head" key={channel.index}>{channel.name}<small>{channel.role}</small></div>
+            ))}
+            {(familyDef?.groups ?? []).map((group, groupIndex) => {
+              const configured = features.groups.find((item) => item.id === group.id) ?? {
+                id: group.id,
+                enabled: true,
+                channels: group.channels ?? schema.dataset.channels.map((channel) => channel.index),
+                features: [],
+                params: {},
+              };
+              return (
+                <div className="channel-matrix-row" key={group.id}>
+                  <div className="channel-matrix-cell group">
+                    <mdui-checkbox
+                      checked={configured.enabled}
+                      onChange={(event) => setGroup(groupIndex, (draft) => { draft.enabled = (event.target as HTMLInputElement).checked; })}
+                    >
+                      {group.label}
+                    </mdui-checkbox>
+                  </div>
+                  {schema.dataset.channels.map((channel) => {
+                    const analysis = !["speed", "torque", "current", "temperature"].includes(channel.role);
+                    const disabled = group.id !== "time" && !analysis;
+                    const checked = configured.channels.includes(channel.index);
+                    return (
+                      <div className="channel-matrix-cell" key={channel.index}>
+                        <mdui-checkbox
+                          checked={checked}
+                          disabled={disabled}
+                          title={disabled ? "过程量通道不参与频域/包络特征" : channel.name}
+                          onChange={(event) => update((draft) => {
+                            const item = draft.representation.features?.groups.find((entry) => entry.id === group.id);
+                            if (!item) return;
+                            const enabled = (event.target as HTMLInputElement).checked;
+                            const next = new Set(item.channels);
+                            if (enabled) next.add(channel.index); else next.delete(channel.index);
+                            item.channels = [...next];
+                          })}
+                        >
+                          <span className="visually-hidden">{group.label} {channel.name}</span>
+                        </mdui-checkbox>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+          {(familyDef?.groups ?? []).map((group) => {
+            const item = features.groups.find((entry) => entry.id === group.id);
+            if (!item) return null;
+            return (
+              <mdui-collapse key={group.id}>
+                <mdui-collapse-item header={`${group.label} 参数与特征`}>
+                  <div className="check-grid">
+                    {group.features.map((feature) => (
+                      <mdui-checkbox
+                        key={feature}
+                        className="check-item"
+                        checked={!item.features.length || item.features.includes(feature)}
+                        onChange={() => update((draft) => {
+                          const configured = draft.representation.features?.groups.find((entry) => entry.id === group.id);
+                          if (!configured) return;
+                          const current = configured.features.length ? configured.features : [...group.features];
+                          configured.features = current.includes(feature) ? current.filter((value) => value !== feature) : [...current, feature];
+                        })}
+                      >
+                        {feature}
+                      </mdui-checkbox>
+                    ))}
+                  </div>
+                  {group.params.map((param) => (
+                    <ParamField
+                      key={param.id}
+                      param={param}
+                      value={item.params[param.id]}
+                      onChange={(value) => update((draft) => {
+                        const configured = draft.representation.features?.groups.find((entry) => entry.id === group.id);
+                        if (configured) configured.params[param.id] = value;
+                      })}
+                    />
+                  ))}
+                </mdui-collapse-item>
+              </mdui-collapse>
+            );
+          })}
+        </>
+      )}
+    </div>
+  );
+}

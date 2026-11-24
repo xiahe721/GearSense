@@ -20,6 +20,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import capabilities
+from app.contracts import PlanV2
+from app.ml.plan_resolver import plan_schema, resolve_plan, snapshot_from_version
+from app.ml.preprocessing_chain import apply_window, compile_chain
 from app.config import settings
 from app.db.models import DatasetVersion, Job, User
 from app.datasets.adapters import SUPPORTED_SUFFIXES, inspect_source_file
@@ -122,6 +125,82 @@ def detail(db: Session, version_id: str) -> dict:
     manifest_data["overview"] = overview
     result["manifest"] = manifest_data
     return result
+
+
+def plan_schema_for(db: Session, version_id: str) -> dict:
+    item = get_version(db, version_id)
+    try:
+        return {"dataset_version_id": item.id, **plan_schema(snapshot_from_version(item))}
+    except DatasetSpecError as exc:
+        raise DomainError(422, f"数据集元数据不完整：{exc}", code="DATASET_SPEC_INCOMPLETE") from exc
+
+
+def plan_preview_for(db: Session, version_id: str, plan: PlanV2) -> dict:
+    item = get_version(db, version_id)
+    timestamp = None
+    snapshot = snapshot_from_version(item)
+    try:
+        resolved = resolve_plan(plan, snapshot, purpose="preview")
+    except DomainError:
+        raise
+    except Exception as exc:
+        raise DomainError(422, f"计划无法解析：{exc}", code="PLAN_RESOLUTION_FAILED") from exc
+    preview = resolved.preview()
+    return {
+        "ok": not resolved.blockers,
+        "schema_version": 2,
+        "dataset": {"version_id": item.id, "name": item.name},
+        "resolution": {
+            "route": preview["route"],
+            "feature_mode": preview["feature_mode"],
+            "dimension": preview["dimension"],
+            "window": preview["window"],
+            "sample_rate_hz": preview["sample_rate_hz"],
+            "channels": preview["channels"],
+            "preprocessing_steps": preview["preprocessing_steps"],
+            "split": preview["split"],
+        },
+        "counts": preview["counts"],
+        "warnings": resolved.warnings,
+        "blockers": resolved.blockers,
+        "estimate": preview["estimate"],
+        "feature_names_sample": preview["feature_names_sample"],
+    }
+
+
+def preprocess_preview_for(db: Session, version_id: str, payload) -> dict:
+    item = get_version(db, version_id)
+    root = path_from_uri(item.source_uri)
+    rows = list(csv.DictReader((root / "segments.csv").open(encoding="utf-8", newline="")) ) if (root / "segments.csv").is_file() else []
+    row = next((value for value in rows if value.get("file") == payload.file), None)
+    if row is None and rows:
+        row = rows[0]
+    filename = str((row or {}).get("file") or payload.file)
+    signal_path = root / "signals" / (filename if filename.endswith(".npy") else f"{filename}.npy")
+    if not signal_path.exists():
+        signal_path = root / (filename if filename.endswith(".npy") else f"{filename}.npy")
+    if not signal_path.exists():
+        raise DomainError(404, "找不到对应信号文件", code="SIGNAL_FILE_MISSING")
+    signal = np.load(signal_path, mmap_mode="r")
+    if signal.ndim != 2 or signal.shape[1] <= int(payload.channel):
+        raise DomainError(400, "信号通道格式不正确", code="SIGNAL_CHANNEL_INVALID")
+    start = int(payload.start if payload.start is not None else (row or {}).get("start") or 0)
+    length = int(payload.length or (row or {}).get("length") or min(signal.shape[0], 4096))
+    length = max(16, min(length, 65536))
+    window = np.asarray(signal[start : start + length], dtype=np.float64)
+    chain = compile_chain(payload.chain)
+    result = apply_window(window, float(item.manifest.get("overview", {}).get("sample_rate_hz") or item.manifest.get("overview", {}).get("sampling_rate") or 0), chain)
+    channel = int(payload.channel)
+    return {
+        "file": filename,
+        "start": start,
+        "length": int(window.shape[0]),
+        "channel": channel,
+        "original": [round(float(value), 6) for value in window[:, channel]],
+        "processed": [round(float(value), 6) for value in result.values[:, channel]],
+        "steps": list(result.steps),
+        "sample_rate_hz": result.sample_rate_hz,
+    }
 
 
 def feature_options_for(db: Session, version_id: str) -> dict:
@@ -417,7 +496,10 @@ def segment_page(
     default_sample_rate = float(overview.get("sample_rate_hz") or overview.get("sampling_rate") or 0)
 
     def normalize(raw: dict[str, str]) -> dict[str, object]:
-        core_fields = {"file", "cls", "cls_cn", "start", "length", "sample_rate_hz", "group_id", "split"}
+        core_fields = {
+            "file", "cls", "cls_cn", "labels", "start", "length", "sample_rate_hz",
+            "group_id", "split", "cv_fold", "subset", "cond",
+        }
         metadata = {
             (key[5:] if key.startswith("meta_") else key): value
             for key, value in raw.items()

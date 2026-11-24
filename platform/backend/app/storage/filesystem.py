@@ -7,7 +7,11 @@ from app.config import settings
 from app.errors import DomainError
 from app.ml.dataset_spec import A6_CHANNELS
 
-SUPPORTED = {".csv", ".npy", ".npz", ".json", ".txt", ".parquet"}
+def supported_suffixes() -> set[str]:
+    """Suffixes accepted by the registered readers, plus the JSON source view."""
+    from app.datasets.adapters import reader_suffixes
+
+    return set(reader_suffixes()) | {".json"}
 
 def resolve_import_path(raw: str) -> Path:
     candidate = Path(raw).expanduser().resolve()
@@ -25,7 +29,8 @@ def checksum(path: Path) -> str:
 def scan(path: Path, include_checksum: bool = False, default_sample_rate_hz: float | None = None) -> dict:
     if not path.is_dir(): raise DomainError(400, "数据集目录不存在", code="IMPORT_PATH_MISSING", field="path")
     files = []
-    for item in sorted(p for p in path.rglob("*") if p.is_file() and p.name != "session.json" and p.suffix.lower() in SUPPORTED):
+    suffixes = supported_suffixes()
+    for item in sorted(p for p in path.rglob("*") if p.is_file() and p.name != "session.json" and p.suffix.lower() in suffixes):
         try:
             size = item.stat().st_size
             content_type = mimetypes.guess_type(item.name)[0] or "application/octet-stream"
@@ -92,21 +97,23 @@ def _segment_overview(path: Path, segments: Path, default_sample_rate_hz: float 
     labels: dict[str, dict] = {}
     for row in rows:
         key = row.get("cls", "unknown")
-        item = labels.setdefault(key, {"id": key, "name": row.get("cls_cn") or key, "segments": 0, "train": 0, "gap": 0, "test": 0})
+        item = labels.setdefault(key, {"id": key, "name": row.get("cls_cn") or key, "segments": 0, "train": 0, "gap": 0, "validation": 0, "test": 0})
         item["segments"] += 1
     files = sorted({row.get("file", "") for row in rows if row.get("file")})
     window = int(rows[0].get("length") or 0)
     by_file: dict[str, list[dict]] = {}
     for row in rows: by_file.setdefault(row.get("file", ""), []).append(row)
-    split = {"train": 0, "gap": 0, "test": 0}
-    for values in by_file.values():
-        ordered = sorted(values, key=lambda row: int(row.get("start") or 0))
-        train = int(len(ordered) * 0.6); gap = min(max(int(len(ordered) * 0.1), 2), max(len(ordered) - train - 1, 1))
-        for index, row in enumerate(ordered):
-            key = row.get("cls", "unknown")
-            split_name = "train" if index < train else "gap" if index < train + gap else "test"
+    from app.ml.splits import DEFAULT_RATIOS, build_split
+
+    assignment = build_split(rows, strategy="file_temporal", ratios=DEFAULT_RATIOS, gap_windows=0, seed=0, cv_folds=0)
+    split = {name: 0 for name in ("train", "gap", "validation", "test")}
+    for row in assignment.rows:
+        split_name = str(row.get("split"))
+        if split_name in split:
             split[split_name] += 1
-            labels[key][split_name] += 1
+            key = row.get("cls", "unknown")
+            if key in labels:
+                labels[key][split_name] += 1
     sample_rate = _row_sample_rate(rows, default_sample_rate_hz)
     a6_metadata = _has_a6_metadata(path)
     if a6_metadata:

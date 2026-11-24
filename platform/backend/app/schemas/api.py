@@ -1,7 +1,7 @@
 from __future__ import annotations
 from typing import Any, Literal
 from pydantic import BaseModel, Field
-from app.contracts import TrainingPlan
+from app.contracts import PlanV2, TrainingPlan
 
 class LoginRequest(BaseModel): username: str; password: str
 class UserView(BaseModel): id: str; username: str; role: str; is_active: bool = True; created_at: Any | None = None
@@ -29,9 +29,16 @@ class RenameItemRequest(BaseModel):
     name: str = Field(min_length=1, max_length=255)
 class WorkflowRequest(BaseModel): name: str = "未命名工作流"; config: dict[str, Any] = Field(default_factory=dict)
 class JobRequest(TrainingPlan):
-    """HTTP shape of a training plan: the plan plus job metadata."""
+    """Legacy HTTP shape; kept for read-only compatibility and old tests."""
 
     name: str = "未命名训练"
+    workflow_id: str | None = None
+
+class JobCreateRequest(BaseModel):
+    """HTTP shape for the version-2 wizard."""
+
+    name: str = "未命名训练"
+    plan: PlanV2
     workflow_id: str | None = None
 class AssistantConfigRequest(BaseModel):
     provider: Literal["openai-compatible", "ollama", "mock"] = "openai-compatible"
@@ -45,7 +52,20 @@ class AssistantMessageRequest(BaseModel):
     job_id: str | None = None
     upload_id: str | None = None
 class ModelRegisterRequest(BaseModel): name: str; version: str = "1"; job_id: str; metadata: dict[str, Any] = Field(default_factory=dict)
+MAX_PREDICTION_ROWS = 2_000_000
+MAX_PREDICTION_CHANNELS = 64
+
+class PlanPreviewRequest(BaseModel):
+    plan: PlanV2
+
+class PreprocessPreviewRequest(BaseModel):
+    file: str
+    start: int = 0
+    length: int = 4096
+    channel: int = 0
+    chain: list[dict[str, Any]] = Field(default_factory=list)
+
 class PredictionRequest(BaseModel):
     model_id: str
-    values: list[list[float]] = Field(min_length=1)
+    values: list[list[float]] = Field(min_length=1, max_length=MAX_PREDICTION_ROWS)
     window_ratio: float = Field(default=0.5, ge=0, le=1, description="复合故障：一个故障被文件检出的窗口比例")

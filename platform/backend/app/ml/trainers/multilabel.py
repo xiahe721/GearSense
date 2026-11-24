@@ -93,7 +93,7 @@ def train_multilabel(
         raise ValueError("数据集没有故障标签，只有“正常”样本；复合故障训练至少需要一个故障标签")
     targets = ml_labels.indicator_matrix(rows, universe)
     train = np.asarray([index for index, row in enumerate(rows) if row["split"] == "train"], dtype=int)
-    validation = np.asarray([index for index, row in enumerate(rows) if row["split"] == "val"], dtype=int)
+    validation = np.asarray([index for index, row in enumerate(rows) if row["split"] == "validation"], dtype=int)
     test = np.asarray([index for index, row in enumerate(rows) if row["split"] == "test"], dtype=int)
     if not len(train) or not len(validation) or not len(test):
         raise ValueError("复合故障切分后缺少训练、验证或测试样本；请增加来源文件或窗口")
