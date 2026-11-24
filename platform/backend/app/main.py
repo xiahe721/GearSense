@@ -26,6 +26,7 @@ async def lifespan(_: FastAPI):
         if admin:
             datasets_service.seed_legacy(db, admin.id)
             datasets_service.normalize_legacy(db)
+            datasets_service.backfill_missing_segments(db)
         jobs_service.recover_stale_jobs(db)
     yield
 

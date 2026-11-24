@@ -3,6 +3,7 @@ import type { Plan, PlanSchema, PreprocessOp } from "../planTypes";
 import { ParamField } from "../controls/ParamField";
 import { CodeField } from "../controls/CodeField";
 import { MduiSwitch } from "../controls/MduiSwitch";
+import { MduiSelect } from "../../../components/MduiSelect";
 import { Notice } from "../../../components/Notice";
 import { SignalChart } from "../../datasets/SignalChart";
 import { previewPreprocessing } from "../api";
@@ -99,7 +100,7 @@ export function PreprocessStep({
                     })}><mdui-icon name="arrow_downward" /></mdui-button-icon>
                     <mdui-button variant="text" onClick={() => update((draft) => { draft.preprocessing.steps.splice(index, 1); })}>删除</mdui-button>
                   </div>
-                  <mdui-select
+                  <MduiSelect
                     label="作用通道"
                     variant="outlined"
                     value={step.channels}
@@ -108,7 +109,7 @@ export function PreprocessStep({
                     <mdui-menu-item value="all">全部通道</mdui-menu-item>
                     <mdui-menu-item value="analysis">仅振动/分析通道</mdui-menu-item>
                     <mdui-menu-item value="selected">指定通道</mdui-menu-item>
-                  </mdui-select>
+                  </MduiSelect>
                   {(def?.params ?? []).map((param) => (
                     <ParamField
                       key={param.id}

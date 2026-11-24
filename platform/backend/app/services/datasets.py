@@ -97,6 +97,22 @@ def persist_segments(db: Session, item: DatasetVersion) -> int:
     return len(values)
 
 
+def backfill_missing_segments(db: Session) -> int:
+    """Populate the indexed segment table for versions imported before it existed."""
+    from sqlalchemy import func
+
+    count = 0
+    for item in db.scalars(select(DatasetVersion)).all():
+        has_rows = db.scalar(select(func.count()).select_from(DatasetSegment).where(DatasetSegment.version_id == item.id))
+        if has_rows:
+            continue
+        try:
+            count += 1 if persist_segments(db, item) else 0
+        except Exception:
+            continue
+    return count
+
+
 def get_version(db: Session, version_id: str) -> DatasetVersion:
     item = db.get(DatasetVersion, version_id)
     if not item:

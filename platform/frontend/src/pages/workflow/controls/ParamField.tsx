@@ -1,6 +1,7 @@
 import { createElement, useState } from "react";
 import type { ParamDef } from "../planTypes";
 import { MduiRangeSlider } from "./MduiRangeSlider";
+import { MduiSelect } from "../../../components/MduiSelect";
 import { MduiSegmented } from "./MduiSegmented";
 import { MduiSwitch } from "./MduiSwitch";
 
@@ -33,7 +34,7 @@ export function ParamField({
   }
   if (param.type === "select") {
     return (
-      <mdui-select
+      <MduiSelect
         label={label}
         variant="outlined"
         value={value == null ? "" : String(value)}
@@ -48,7 +49,7 @@ export function ParamField({
             {option == null ? "默认" : String(option)}
           </mdui-menu-item>
         ))}
-      </mdui-select>
+      </MduiSelect>
     );
   }
   if (param.type === "edge_list") {
@@ -123,7 +124,7 @@ export function ParamField({
   }
   if (param.type === "multi_select") {
     return (
-      <mdui-select
+      <MduiSelect
         multiple
         label={label}
         variant="outlined"
@@ -136,12 +137,12 @@ export function ParamField({
         {(param.options ?? []).map((option) => (
           <mdui-menu-item value={String(option)} key={String(option)}>{String(option)}</mdui-menu-item>
         ))}
-      </mdui-select>
+      </MduiSelect>
     );
   }
   if (param.type === "float_or_auto") {
     return (
-      <mdui-select
+      <MduiSelect
         label={label}
         variant="outlined"
         value={value === "auto" ? "auto" : String(value ?? "")}
@@ -151,7 +152,7 @@ export function ParamField({
         {(value !== "auto" ? [String(value ?? param.default ?? "")] : []).map((item) => (
           <mdui-menu-item value={item} key={item}>{item}</mdui-menu-item>
         ))}
-      </mdui-select>
+      </MduiSelect>
     );
   }
   return (
