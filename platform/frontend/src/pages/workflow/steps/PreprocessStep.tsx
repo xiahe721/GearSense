@@ -118,11 +118,12 @@ export function PreprocessStep({
       {steps.length === 0 ? (
         <Notice tone="info">当前没有预处理，训练使用原始窗口。启动段裁剪默认关闭，可在“添加处理步骤”里选择后主动检测。</Notice>
       ) : (
-        <mdui-collapse accordion={false}>
+        <div className="preprocess-list">
           {steps.map((step, index) => {
             const def = schema.preprocessing_ops.find((item) => item.id === step.op);
             return (
-              <mdui-collapse-item key={`${step.op}-${index}`} value={`${step.op}-${index}`} header={`${index + 1}. ${def?.label ?? step.op}`}>
+              <mdui-card variant="outlined" className="preprocess-card" key={`${step.op}-${index}`}>
+                <div className="preprocess-head"><b>{index + 1}. {def?.label ?? step.op}</b></div>
                 <div className="preprocess-editor">
                   <div className="inline-controls">
                     <MduiSwitch checked={step.enabled} onCheckedChange={(checked) => update((draft) => { draft.preprocessing.steps[index].enabled = checked; })}>
@@ -164,10 +165,10 @@ export function PreprocessStep({
                     />
                   )}
                 </div>
-              </mdui-collapse-item>
+              </mdui-card>
             );
           })}
-        </mdui-collapse>
+        </div>
       )}
       {message && <Notice tone="info">{message}</Notice>}
       {preview && (

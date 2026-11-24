@@ -2148,3 +2148,6 @@ mdui-button-icon[classname~="mobile-drawer-close"] {
     grid-template-columns: minmax(120px, 1.4fr) repeat(auto-fit, minmax(60px, 1fr));
   }
 }
+.preprocess-list { display: flex; flex-direction: column; gap: var(--gs-space-3); }
+.preprocess-card { padding: var(--gs-space-3) var(--gs-space-4) var(--gs-space-4); }
+.preprocess-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--gs-space-2); }
