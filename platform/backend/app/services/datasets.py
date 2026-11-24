@@ -559,6 +559,12 @@ def _segment_page_indexed(db: Session, version_id: str, limit: int, offset: int)
             split_summary[split] += int(count)
     facets_classes = sorted({str(value) for value in db.scalars(select(DatasetSegment.cls).where(DatasetSegment.version_id == version_id).distinct())})
     facets_groups = sorted({str(value) for value in db.scalars(select(DatasetSegment.group_id).where(DatasetSegment.version_id == version_id).distinct())})
+    metadata_facets: dict[str, list[str]] = {}
+    for meta in db.scalars(select(DatasetSegment.meta_json).where(DatasetSegment.version_id == version_id)):
+        for key, value in (meta or {}).items():
+            if value not in (None, ""):
+                metadata_facets.setdefault(str(key), []).append(str(value))
+    metadata_facets = {key: sorted(set(values)) for key, values in metadata_facets.items()}
     file_rows = db.execute(
         select(DatasetSegment.file, DatasetSegment.cls, func.count())
         .where(DatasetSegment.version_id == version_id)
@@ -588,7 +594,7 @@ def _segment_page_indexed(db: Session, version_id: str, limit: int, offset: int)
         "total": total,
         "columns": ["file", "class", "label", "group", "split", "start", "length", "sample_rate_hz"],
         "facets": {"classes": facets_classes, "groups": facets_groups, "splits": ["train", "gap", "validation", "test"]},
-        "metadata_facets": {},
+        "metadata_facets": metadata_facets,
         "summary": {"classes": list(classes.values()), "splits": [{"name": name, "count": count} for name, count in split_summary.items()]},
         "files": list(files.values()),
     }

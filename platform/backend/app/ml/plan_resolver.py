@@ -491,16 +491,23 @@ def _preprocess_schema(band: float, sample_rate: float) -> list[dict[str, Any]]:
 def _model_schema(has_fault: bool) -> list[dict[str, Any]]:
     from app.ml.model_catalog import DEFAULT_PARAMS, MODEL_LABELS
 
+    option_map = {
+        "max_features": ["sqrt", "log2", None],
+        "class_weight": [None, "balanced", "balanced_subsample"],
+        "gamma": ["scale", "auto"],
+        "weights": ["uniform", "distance"],
+        "scheduler": ["none", "cosine", "step"],
+    }
+
     def model(model_id: str, supported: bool = True) -> dict[str, Any]:
-        return {
-            "id": model_id,
-            "label": MODEL_LABELS[model_id],
-            "available": supported,
-            "params": [
-                _param_def(key, "int_or_null" if value is None else "select" if isinstance(value, str) else "int" if isinstance(value, int) and not isinstance(value, bool) else "float" if isinstance(value, float) else "bool", default=value)
-                for key, value in DEFAULT_PARAMS.get(model_id, {}).items()
-            ],
-        }
+        params = []
+        for key, value in DEFAULT_PARAMS.get(model_id, {}).items():
+            kind = "int_or_null" if value is None else "select" if isinstance(value, str) else "int" if isinstance(value, int) and not isinstance(value, bool) else "float" if isinstance(value, float) else "bool"
+            definition = _param_def(key, kind, default=value)
+            if kind == "select":
+                definition["options"] = option_map.get(key, [value])
+            params.append(definition)
+        return {"id": model_id, "label": MODEL_LABELS[model_id], "available": supported, "params": params}
 
     models = [model("random_forest"), model("svm_rbf"), model("knn"), model("logistic"), model("histgb")]
     models.append(model("cnn_wavelet"))
