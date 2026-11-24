@@ -79,8 +79,10 @@ function PredictPage() {
                 </span>
                 <span>
                   预处理{" "}
-                  {selectedModel?.metadata?.config?.preprocessing ??
-                    "dataset_default"}
+                  {selectedModel?.metadata?.plan?.preprocessing?.steps
+                    ?.filter((step: any) => step.enabled)
+                    ?.map((step: any) => step.op)
+                    ?.join(" → ") || "无"}
                 </span>
                 {isMultilabelModel && (
                   <span>

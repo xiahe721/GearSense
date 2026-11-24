@@ -20,10 +20,13 @@ export function jobStageLabel(job: Pick<Job, "status" | "stage">) {
 }
 
 const featureFamilyLabels: Record<string, string> = {
-  compact: "A6 实验选择特征",
+  compact: "旧版 A6 特征（只读）",
   rich: "完整手工特征",
+  manual: "完整手工特征",
   compound: "复合故障特征 (MCC5 v2)",
-  wavelet: "小波 CWT",
+  custom: "自定义特征",
+  scalogram: "小波 CWT + CNN",
+  wavelet: "小波 CWT + CNN",
 };
 
 export function featureFamilyLabel(id?: string) {

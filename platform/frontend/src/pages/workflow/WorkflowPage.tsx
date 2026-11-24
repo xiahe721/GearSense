@@ -37,7 +37,9 @@ export function WorkflowPage({
   onPlanApplied: () => void;
 }) {
   const location = useLocation();
-  const [dataset, setDataset] = useState(() => new URLSearchParams(location.search).get("dataset") ?? "");
+  const [dataset, setDataset] = useState(
+    () => new URLSearchParams(location.search).get("dataset") ?? "",
+  );
   const datasets = useQuery({
     queryKey: ["datasets"],
     queryFn: () => request<Dataset[]>("/api/v1/datasets/versions"),

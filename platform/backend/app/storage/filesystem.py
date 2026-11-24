@@ -5,7 +5,6 @@ from pathlib import Path
 import numpy as np
 from app.config import settings
 from app.errors import DomainError
-from app.ml.dataset_spec import A6_CHANNELS
 
 def supported_suffixes() -> set[str]:
     """Suffixes accepted by the registered readers, plus the JSON source view."""
@@ -115,25 +114,12 @@ def _segment_overview(path: Path, segments: Path, default_sample_rate_hz: float 
             if key in labels:
                 labels[key][split_name] += 1
     sample_rate = _row_sample_rate(rows, default_sample_rate_hz)
-    a6_metadata = _has_a6_metadata(path)
-    if a6_metadata:
-        channel_details = [channel.to_metadata() for channel in A6_CHANNELS]
-    else:
-        width = _signal_width(path, files[0]) if files else 0
-        channel_details = [
-            {"index": index, "name": f"通道 {index + 1}", "role": "signal", "unit": "", "source_column": "", "label": ""}
-            for index in range(width)
-        ]
+    width = _signal_width(path, files[0]) if files else 0
+    channel_details = [
+        {"index": index, "name": f"通道 {index + 1}", "role": "signal", "unit": "", "source_column": "", "label": ""}
+        for index in range(width)
+    ]
     channel_stats = []
-    metadata = path / "metadata.csv"
-    if a6_metadata:
-        with metadata.open(encoding="utf-8", newline="") as handle: metadata_rows = list(csv.DictReader(handle))
-        for index, channel in enumerate(A6_CHANNELS):
-            key = f"raw_mean_Ch{index + 1}"
-            std_key = f"raw_std_Ch{index + 1}"
-            means = [float(row[key]) for row in metadata_rows if row.get(key)]
-            stds = [float(row[std_key]) for row in metadata_rows if row.get(std_key)]
-            channel_stats.append({"channel": channel.name, "mean": sum(means) / len(means) if means else 0.0, "std": sum(stds) / len(stds) if stds else 0.0})
     return {"segment_count": len(rows), "file_count": len(files), "files": files, "window": window, "duration_s": round(len(rows) * window / sample_rate, 1) if window and sample_rate else 0, "sampling_rate": sample_rate, "channels": [channel["name"] for channel in channel_details], "channel_details": channel_details, "channel_count": len(channel_details), "channel_stats": channel_stats, "classes": list(labels.values()), "split": split}
 
 def manifest(path: Path, dataset_id: str, version: str, name: str, include_checksum: bool = False, default_sample_rate_hz: float | None = None) -> dict:
