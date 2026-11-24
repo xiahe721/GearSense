@@ -55,6 +55,11 @@ class ModelRegisterRequest(BaseModel): name: str; version: str = "1"; job_id: st
 MAX_PREDICTION_ROWS = 2_000_000
 MAX_PREDICTION_CHANNELS = 64
 
+class CustomCodeValidateRequest(BaseModel):
+    kind: str
+    source: str
+    output_names: list[str] | None = None
+
 class PlanPreviewRequest(BaseModel):
     plan: PlanV2
 

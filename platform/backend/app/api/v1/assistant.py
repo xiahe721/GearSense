@@ -11,11 +11,11 @@ from sqlalchemy.orm import Session
 from app.assistant import config as assistant_config
 from app.assistant.agent import AssistantDeps, build_agent
 from app.assistant.stream import turn
-from app.auth.dependencies import current_user
+from app.auth.dependencies import current_user, require_roles
 from app.db.models import User
 from app.db.session import get_db
 from app.errors import DomainError
-from app.schemas.api import AssistantMessageRequest
+from app.schemas.api import AssistantMessageRequest, CustomCodeValidateRequest
 
 router = APIRouter(prefix="/assistant", tags=["assistant"])
 
@@ -29,6 +29,13 @@ def status(db: Session = Depends(get_db)):
         "source": config.source if config else "none",
         "offline": bool(config and config.is_mock),
     }
+
+
+@router.post("/custom-code/validate")
+def validate_code(payload: CustomCodeValidateRequest, user: User = Depends(require_roles("admin", "researcher"))):
+    from app.assistant.tools import validate_custom_code
+
+    return validate_custom_code(payload.kind, payload.source, payload.output_names)
 
 
 @router.post("/messages")

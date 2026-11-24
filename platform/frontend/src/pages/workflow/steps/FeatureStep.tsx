@@ -5,6 +5,7 @@ import { MduiSegmented } from "../controls/MduiSegmented";
 import { ParamField } from "../controls/ParamField";
 import { CodeField } from "../controls/CodeField";
 import { Notice } from "../../../components/Notice";
+import { request } from "../../../api/client";
 
 export function FeatureStep({
   schema,
@@ -17,6 +18,7 @@ export function FeatureStep({
 }) {
   const features = plan.representation.features;
   const [outputNames, setOutputNames] = useState((features?.custom?.output_names ?? []).join(", "));
+  const [codeStatus, setCodeStatus] = useState("");
   if (!features) return <Notice tone="error">当前不是特征路线，请返回上一步切换表征方式。</Notice>;
   const familyDef = schema.representations.find((item) => item.id === "features")?.families?.find((item) => item.id === features.family);
 
@@ -73,6 +75,25 @@ export function FeatureStep({
               if (draft.representation.features?.custom) draft.representation.features.custom.source = source;
             })}
           />
+          <div className="inline-controls">
+            <mdui-button
+              variant="outlined"
+              onClick={() => {
+                const source = features.custom?.source ?? "";
+                const names = outputNames.split(",").map((item) => item.trim()).filter(Boolean);
+                if (!source || !names.length) return;
+                request("/api/v1/assistant/custom-code/validate", {
+                  method: "POST",
+                  body: JSON.stringify({ kind: "feature", source, output_names: names }),
+                })
+                  .then((result: any) => setCodeStatus(`校验通过：${Object.keys(result.sample ?? {}).join("、")}`))
+                  .catch((error) => setCodeStatus(error instanceof Error ? error.message : "校验失败"));
+              }}
+            >
+              校验代码
+            </mdui-button>
+            {codeStatus && <span className="muted">{codeStatus}</span>}
+          </div>
         </>
       ) : (
         <>
