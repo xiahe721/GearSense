@@ -65,6 +65,11 @@ function App() {
         setAssistantProposal(proposal);
         return;
       }
+      if (proposal.kind !== "training_plan") {
+        // Custom-code and plan-patch proposals are rendered inline; the user
+        // applies them in the owning step, never through the page router.
+        return;
+      }
       setAssistantPlan(proposal);
       // Applied from a result page: take the user to the form it fills in.
       if (page !== "workflow") {

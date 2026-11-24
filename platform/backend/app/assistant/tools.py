@@ -20,6 +20,8 @@ from app.errors import DomainError
 from app.services import datasets as datasets_service
 from app.services import imports as imports_service
 from app.services import jobs as jobs_service
+from app.ml.plan_resolver import plan_schema, resolve_plan, snapshot_from_version
+from app.ml.dataset_spec import DatasetSpecError
 
 DEFAULT_LIMIT = 20
 
@@ -294,7 +296,61 @@ def propose_next_experiment(
     }
 
 
+def plan_schema_for(db: Session, user: User, version_id: str) -> dict:
+    """The same schema the wizard renders, including dataset-specific limits."""
+    return datasets_service.plan_schema_for(db, version_id)
+
+
+def preview_plan(db: Session, user: User, version_id: str, plan: dict) -> dict:
+    """Resolve a draft without training or writing anything."""
+    from app.contracts import PlanV2
+    from app.db.models import DatasetVersion
+
+    dataset = db.get(DatasetVersion, version_id)
+    if not dataset:
+        raise DomainError(404, "数据集版本不存在", code="DATASET_NOT_FOUND")
+    snapshot = snapshot_from_version(dataset)
+    resolved = resolve_plan(PlanV2.model_validate({**plan, "dataset_version_id": version_id}), snapshot, purpose="preview")
+    return resolved.preview()
+
+
+def validate_custom_code(kind: str, source: str, output_names: list[str] | None = None) -> dict:
+    """Static validation plus one tiny sandbox call; never registers anything."""
+    from app.custom_code.ast_guard import validate_feature_source, validate_transform_source
+    from app.custom_code.sandbox import run_feature, run_transform
+    import numpy as np
+
+    if kind == "feature":
+        if not output_names:
+            raise DomainError(422, "自定义特征必须提供 output_names", code="CUSTOM_CODE_NAMES_REQUIRED")
+        normalized = validate_feature_source(source, output_names)
+        result = run_feature(normalized, np.zeros((32, 1), dtype=np.float32), output_names, {"sample_rate_hz": 12800})
+        return {"kind": kind, "normalized": normalized, "sample": result}
+    if kind == "transform":
+        normalized = validate_transform_source(source)
+        result = run_transform(normalized, np.zeros((32, 1), dtype=np.float32), {"sample_rate_hz": 12800})
+        return {"kind": kind, "normalized": normalized, "shape": list(result.shape)}
+    raise DomainError(422, "code kind 必须是 feature 或 transform", code="CUSTOM_CODE_KIND_INVALID")
+
+
+def propose_custom_code(kind: str, target: str, source: str, output_names: list[str] | None = None, notes: list[str] | None = None) -> dict:
+    """Return a validated snippet as a proposal; execution stays with the user."""
+    checked = validate_custom_code(kind, source, output_names)
+    return {
+        "kind": "custom_code",
+        "target": target,
+        "code_kind": kind,
+        "source": checked["normalized"],
+        "output_names": output_names or [],
+        "notes": notes or [],
+    }
+
+
 TOOLS: dict[str, Callable[..., dict]] = {
+    "plan_schema": plan_schema_for,
+    "preview_plan": preview_plan,
+    "validate_custom_code": validate_custom_code,
+    "propose_custom_code": propose_custom_code,
     "list_datasets": list_datasets,
     "dataset_card": dataset_card,
     "dataset_capabilities": dataset_capabilities,

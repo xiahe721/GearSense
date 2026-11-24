@@ -24,7 +24,7 @@ from app.config import settings
 from app.db.models import DatasetVersion, User
 from app.datasets.adapters import build_normalized_dataset, probe_path, probe_zip
 from app.errors import DomainError
-from app.services.datasets import view
+from app.services.datasets import persist_segments, view
 from app.storage.filesystem import manifest, resolve_import_path
 from app.storage.object_store import download as download_object, enabled as object_storage_enabled, presigned_put
 
@@ -203,6 +203,7 @@ def import_directory(payload, db: Session, user: User) -> dict:
     db.add(item)
     db.commit()
     db.refresh(item)
+    persist_segments(db, item)
     return view(item)
 
 
@@ -260,5 +261,6 @@ def complete(
         db.rollback()
         raise DomainError(409, "数据集版本已存在", code="DATASET_VERSION_EXISTS") from None
     db.refresh(item)
+    persist_segments(db, item)
     (settings.data_root / "uploads" / upload_id / "session.json").unlink(missing_ok=True)
     return view(item)

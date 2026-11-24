@@ -105,13 +105,11 @@ class CompactFamily(FeatureFamily):
     groups = _COMPACT_GROUPS
 
     def supports(self, spec: DatasetSpec) -> bool:
-        return spec.is_a6_layout
+        # Legacy only; never offered for new plans.
+        return spec.channel_count == 8
 
     def unsupported_reason(self, spec: DatasetSpec) -> str:
-        return (
-            "A6 实验选择特征只适用于 A6 布局（8 个通道且角色依次为电机/行星/减速器振动与扭矩）；"
-            f"当前数据集有 {spec.channel_count} 个通道且角色不同。请改用“完整手工特征”。"
-        )
+        return "旧版 compact 特征仅用于旧模型预测，不再用于新训练。"
 
     def layout(self, spec: DatasetSpec, config: Mapping[str, Any] | None = None) -> FeatureLayout:
         names = tuple(build_feature_names())
@@ -174,8 +172,11 @@ class CompoundFamily(FeatureFamily):
         return compound_features.extract(segment, spec)
 
 
-FEATURE_FAMILIES: tuple[FeatureFamily, ...] = (ManualFamily(), CompactFamily(), CompoundFamily())
-_FAMILIES_BY_ID = {family.id: family for family in FEATURE_FAMILIES}
+#: Current, user-selectable families.  ``compact`` is kept only so old
+#: artifacts can still be predicted; it is never offered for new training.
+FEATURE_FAMILIES: tuple[FeatureFamily, ...] = (ManualFamily(), CompoundFamily())
+_LEGACY_FAMILIES: dict[str, FeatureFamily] = {"compact": CompactFamily()}
+_FAMILIES_BY_ID = {family.id: family for family in FEATURE_FAMILIES} | _LEGACY_FAMILIES
 
 #: pseudo feature mode used by the wavelet CNN pipeline
 WAVELET_FEATURE_MODE = "wavelet"

@@ -23,7 +23,8 @@ export function PlanSidebar({
   const warnings = preview?.warnings ?? [];
   return (
     <aside className="plan-sidebar" aria-label="训练步骤与实时摘要">
-      <mdui-card variant="outlined" className="plan-steps">
+      <div className="plan-steps">
+      <mdui-card variant="outlined">
         <div className="plan-sidebar-head"><b>训练步骤</b><small>可任意跳转</small></div>
         <mdui-list>
           {steps.map((step) => (
@@ -39,8 +40,10 @@ export function PlanSidebar({
           ))}
         </mdui-list>
       </mdui-card>
+      </div>
 
-      <mdui-card variant="filled" className="plan-summary">
+      <div className="plan-summary">
+      <mdui-card variant="filled">
         <div className="plan-sidebar-head"><b>实时摘要</b><small>{schema.dataset.name}</small></div>
         <mdui-list>
           <mdui-list-item nonclickable description="数据集">{schema.dataset.name}</mdui-list-item>
@@ -78,6 +81,7 @@ export function PlanSidebar({
           </div>
         )}
       </mdui-card>
+      </div>
     </aside>
   );
 }

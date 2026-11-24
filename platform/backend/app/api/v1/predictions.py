@@ -10,7 +10,7 @@ from app.config import settings
 from app.db.models import Prediction, RegisteredModel, User
 from app.db.session import get_db
 from app.errors import DomainError
-from app.ml import multilabel as ml_labels, wavelet
+from app.ml import multilabel as ml_labels
 from app.ml.dataset_spec import DatasetSpec, DatasetSpecError
 from app.ml.feature_plan import feature_plan_from_metadata
 from app.ml.feature_registry import FeatureSelection, selection_from_metadata
@@ -38,7 +38,7 @@ def _load_artifact(path: Path) -> dict:
     if path.suffix.lower() == ".pt":
         import torch
 
-        payload = torch.load(path, map_location=wavelet.DEVICE, weights_only=False)
+        payload = torch.load(path, map_location="cuda" if torch.cuda.is_available() else "cpu", weights_only=False)
     else:
         import joblib
 
@@ -77,30 +77,61 @@ def _predict_ml(payload: dict, values: np.ndarray, preprocessing: str):
     return predict_feature_windows(payload, values, preprocessing, plan)
 
 
-def _predict_cnn(payload: dict, values: np.ndarray) -> list[int]:
+def _predict_cnn(payload: dict, values: np.ndarray, preprocessing) -> dict:
     import torch
+
+    from app.ml.inference import window_slices
+    from app.ml.preprocessing_chain import apply_window
+    from app.ml.scalogram import ScalogramConfig, build_cnn, make_scales, scalogram
 
     spec = DatasetSpec.from_metadata(payload["feature_spec"])
     channels = [int(channel) for channel in payload["feature_spec"].get("channels") or []]
     if not channels or any(channel < 0 or channel >= spec.channel_count for channel in channels):
         raise DomainError(409, "模型通道定义无效，请重新训练模型", code="MODEL_CHANNELS_INVALID")
-    scales, _ = wavelet.make_scales(spec.sample_rate_hz, spec.band_limit_hz)
-    scalogram = np.stack(
-        [
-            wavelet.scalogram(values[:, channel].astype(np.float64), scales, spec.sample_rate_hz)
-            for channel in channels
-        ],
-        axis=0,
-    )[None, ...]
+    raw_config = payload["feature_spec"].get("scalogram") or {}
+    config = ScalogramConfig(
+        wavelet=str(raw_config.get("wavelet") or "cmor1.5-1.0"),
+        n_scales=int(raw_config.get("n_scales") or 40),
+        f_lo_hz=float(raw_config.get("f_lo_hz") or 15),
+        f_hi_hz=float(raw_config.get("f_hi_hz") or spec.band_limit_hz),
+        t_bins=int(raw_config.get("t_bins") or 128),
+    )
+    scales, _ = make_scales(config, spec.sample_rate_hz)
+    slices = window_slices(int(values.shape[0]), int(spec.window))
+    images = np.zeros((len(slices), len(channels), config.n_scales, config.t_bins), dtype=np.float32)
+    for index, part in enumerate(slices):
+        segment = apply_window(values[part], spec.sample_rate_hz, preprocessing if isinstance(preprocessing, list) else []).values
+        for position, channel in enumerate(channels):
+            images[index, position] = scalogram(segment[:, channel].astype(np.float64), config, spec.sample_rate_hz, scales)
     mean = np.asarray(payload.get("mean", 0), dtype=np.float32)
     std = np.asarray(payload.get("std", 1), dtype=np.float32)
-    scalogram = (scalogram - mean) / np.where(std > 1e-6, std, 1.0)
+    images = (images - mean) / np.where(std > 1e-6, std, 1.0)
     classes = payload.get("classes") or []
-    cnn = wavelet.SmallCNN(len(channels), len(classes)).to(wavelet.DEVICE)
-    cnn.load_state_dict(payload["state_dict"])
-    cnn.eval()
+    cnn_config = payload.get("cnn_config") or {}
+    model = build_cnn(len(channels), len(classes), int(cnn_config.get("depth", 3)), int(cnn_config.get("base_channels", 32)), float(cnn_config.get("dropout", 0.3)))
+    model.load_state_dict(payload["state_dict"])
+    model.eval()
+    device = next(model.parameters()).device
     with torch.no_grad():
-        return cnn(torch.from_numpy(scalogram.astype(np.float32)).to(wavelet.DEVICE)).argmax(1).cpu().tolist()
+        logits = model(torch.from_numpy(images).to(device))
+        probabilities = torch.softmax(logits, dim=1).cpu().numpy()
+    decisions = probabilities.argmax(axis=1)
+    scores = probabilities.mean(axis=0)
+    winner = int(scores.argmax())
+    names = [str(value) for value in payload.get("class_names") or classes]
+    if len(names) < len(classes):
+        names.extend(f"类别 {index + 1}" for index in range(len(names), len(classes)))
+    return {
+        "prediction": [winner],
+        "class_names": names,
+        "scores": [float(value) for value in scores],
+        "window_labels": [[names[int(index)] if int(index) < len(names) else str(index)] for index in decisions],
+        "window_scores": [[round(float(value), 8) for value in row] for row in probabilities],
+        "windows": len(slices),
+        "window_length": int(spec.window),
+        "rows_used": len(slices) * int(spec.window),
+        "input_shape": list(values.shape),
+    }
 
 
 def _predict_multilabel(trained: dict, values: np.ndarray, preprocessing: str, window_ratio: float) -> dict:
@@ -199,7 +230,7 @@ def predict(payload: PredictionRequest, user: User = Depends(current_user), db: 
     else:
         try:
             if "state_dict" in trained:
-                prediction = {"prediction": _predict_cnn(trained, values), "class_names": trained.get("classes") or []}
+                prediction = _predict_cnn(trained, values, preprocessing)
             else:
                 prediction = _predict_ml(trained, values, preprocessing).to_dict()
         except DomainError:

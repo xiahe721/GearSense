@@ -364,7 +364,23 @@ export type TrainingPlanProposal = {
   notes: string[];
   blocked: string[];
 };
-export type Proposal = ImportProposal | TrainingPlanProposal;
+export type CustomCodeProposal = {
+  kind: "custom_code";
+  target: string;
+  code_kind: "feature" | "transform";
+  source: string;
+  output_names: string[];
+  notes: string[];
+};
+
+export type PlanPatchProposal = {
+  kind: "plan_patch";
+  target?: string;
+  patch?: Array<{ op: string; path: string; value?: unknown }>;
+  notes: string[];
+};
+
+export type Proposal = ImportProposal | TrainingPlanProposal | CustomCodeProposal | PlanPatchProposal;
 export type AssistantEvent =
   | { type: "start"; scope: { dataset_version_id: string | null; job_id: string | null; upload_id: string | null } }
   | { type: "tool_call"; name: string; arguments: Record<string, unknown> }

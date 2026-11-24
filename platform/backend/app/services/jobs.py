@@ -235,10 +235,14 @@ def recover_stale_jobs(db: Session, max_age_minutes: int = 15) -> int:
     stale = db.scalars(select(Job).where(Job.status.in_(("queued", "running")), Job.updated_at < cutoff)).all()
     recovered = []
     for job in stale:
+        if job.cancel_requested:
+            job.status = "cancelled"
+            job.stage = "已取消"
+            job.progress = 100
+            continue
         job.status = "queued"
         job.progress = 0
         job.stage = "重新排队"
-        job.cancel_requested = False
         recovered.append(job.id)
     if recovered:
         db.commit()

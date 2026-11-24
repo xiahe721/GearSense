@@ -24,7 +24,7 @@ from app.contracts import PlanV2
 from app.ml.plan_resolver import plan_schema, resolve_plan, snapshot_from_version
 from app.ml.preprocessing_chain import apply_window, compile_chain
 from app.config import settings
-from app.db.models import DatasetVersion, Job, User
+from app.db.models import DatasetSegment, DatasetVersion, Job, User
 from app.datasets.adapters import SUPPORTED_SUFFIXES, inspect_source_file
 from app.errors import DomainError
 from app.insights import dataset_card
@@ -47,6 +47,54 @@ def view(item: DatasetVersion) -> dict:
 
 def list_versions(db: Session) -> list[dict]:
     return [view(x) for x in db.scalars(select(DatasetVersion).order_by(DatasetVersion.created_at.desc())).all()]
+
+
+INTERNAL_SEGMENT_FIELDS = {
+    "file", "cls", "cls_cn", "labels", "start", "length", "sample_rate_hz",
+    "group_id", "split", "cv_fold", "subset", "cond",
+}
+
+
+def persist_segments(db: Session, item: DatasetVersion) -> int:
+    """Write the normalized segment rows to the indexed table."""
+    root = path_from_uri(item.source_uri)
+    segments = root / "segments.csv"
+    if not segments.is_file():
+        return 0
+    with segments.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    if not rows:
+        return 0
+    from app.ml.splits import DEFAULT_RATIOS, build_split
+
+    assignment = build_split(rows, strategy="file_temporal", ratios=DEFAULT_RATIOS, gap_windows=0, cv_folds=0)
+    values = []
+    for row in assignment.rows:
+        metadata = {
+            (key[5:] if key.startswith("meta_") else key): value
+            for key, value in row.items()
+            if key not in INTERNAL_SEGMENT_FIELDS and value
+        }
+        values.append(
+            {
+                "id": f"{item.id}:{row.get('file', '')}:{row.get('start', 0)}",
+                "version_id": item.id,
+                "file": str(row.get("file", "")),
+                "cls": str(row.get("cls", "unknown")),
+                "cls_cn": str(row.get("cls_cn") or row.get("cls") or ""),
+                "labels": str(row.get("labels") or ""),
+                "start": int(row.get("start") or 0),
+                "length": int(row.get("length") or 0),
+                "group_id": str(row.get("group_id") or row.get("file") or ""),
+                "sample_rate_hz": float(row.get("sample_rate_hz") or 0),
+                "split": str(row.get("split") or "train"),
+                "meta_json": metadata,
+            }
+        )
+    db.query(DatasetSegment).filter(DatasetSegment.version_id == item.id).delete(synchronize_session=False)
+    db.bulk_insert_mappings(DatasetSegment, values)
+    db.commit()
+    return len(values)
 
 
 def get_version(db: Session, version_id: str) -> DatasetVersion:
@@ -476,15 +524,33 @@ def segment_page(
     segments = root / "segments.csv"
     if not segments.exists():
         raise DomainError(404, "该数据集没有可查看的 segments.csv", code="SEGMENTS_MISSING")
-    if item.source_type == "legacy_local":
-        _, raw_rows = legacy_dataset(item.dataset_id)
+    indexed = db.scalars(select(DatasetSegment).where(DatasetSegment.version_id == version_id)).all()
+    if indexed:
+        raw_rows = [
+            {
+                "file": row.file,
+                "cls": row.cls,
+                "cls_cn": row.cls_cn,
+                "labels": row.labels,
+                "start": str(row.start),
+                "length": str(row.length),
+                "group_id": row.group_id,
+                "sample_rate_hz": str(row.sample_rate_hz),
+                "split": row.split,
+                **{f"meta_{key}": str(value) for key, value in (row.meta_json or {}).items()},
+            }
+            for row in indexed
+        ]
+        split_rows_data = raw_rows
     else:
-        with segments.open(encoding="utf-8", newline="") as handle:
-            raw_rows = list(csv.DictReader(handle))
-    if not raw_rows:
-        return {"rows": [], "total": 0, "columns": [], "facets": {"classes": [], "groups": [], "splits": []}, "files": []}
-
-    split_rows_data = split_rows(raw_rows)
+        if item.source_type == "legacy_local":
+            _, raw_rows = legacy_dataset(item.dataset_id)
+        else:
+            with segments.open(encoding="utf-8", newline="") as handle:
+                raw_rows = list(csv.DictReader(handle))
+        if not raw_rows:
+            return {"rows": [], "total": 0, "columns": [], "facets": {"classes": [], "groups": [], "splits": []}, "files": []}
+        split_rows_data = split_rows(raw_rows)
     try:
         metadata_filters = json.loads(metadata_filter) if metadata_filter else {}
     except json.JSONDecodeError as exc:
@@ -598,8 +664,11 @@ def seed_legacy(db: Session, owner_id: str) -> None:
             },
             "validation": {"status": "validated", "errors": []},
         })
-        db.add(DatasetVersion(id=uuid.uuid4().hex, dataset_id=dataset_id, version="legacy", name=definition["name"], source_uri=source.as_uri(), source_type="legacy_local", manifest=data, status="validated", owner_id=owner_id))
-    db.commit()
+        item = DatasetVersion(id=uuid.uuid4().hex, dataset_id=dataset_id, version="legacy", name=definition["name"], source_uri=source.as_uri(), source_type="legacy_local", manifest=data, status="validated", owner_id=owner_id)
+        db.add(item)
+        db.commit()
+        db.refresh(item)
+        persist_segments(db, item)
 
 
 def normalize_legacy(db: Session) -> None:

@@ -9,7 +9,6 @@ from app.auth.dependencies import current_user, require_roles
 from app.db.models import User
 from app.db.session import get_db
 from app.errors import DomainError
-from app.ml.dataset_spec import A6_CHANNEL_NAMES
 from app.ml.training import FEATURE_MODES, MODEL_DEFS
 from app.schemas.api import (
     DatasetImportRequest,
@@ -32,7 +31,7 @@ def catalog(user: User = Depends(current_user), db: Session = Depends(get_db)):
 
 @router.get("/metadata")
 def metadata(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return {"datasets": datasets_service.list_versions(db), "channels": list(A6_CHANNEL_NAMES), "models": MODEL_DEFS, "feature_modes": FEATURE_MODES}
+    return {"datasets": datasets_service.list_versions(db), "channels": [], "models": MODEL_DEFS, "feature_modes": FEATURE_MODES}
 
 
 @router.get("/versions")

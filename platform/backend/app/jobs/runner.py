@@ -9,10 +9,23 @@ from app.ml.training_v2 import train_v2
 from app.ml.trainers import train
 from app.storage.object_store import enabled as object_storage_enabled, upload_file
 
+class _DbCancellation:
+    """Cancellation flag owned by the database, shared by API and worker."""
+
+    def __init__(self, db, job_id: str):
+        self.db = db
+        self.job_id = job_id
+
+    def is_set(self) -> bool:
+        self.db.expire_all()
+        job = self.db.get(Job, self.job_id)
+        return bool(job and job.cancel_requested)
+
+
 def run(job_id: str):
     db = SessionLocal(); job = db.get(Job, job_id)
     if not job: db.close(); return
-    cancel = event(job_id); job.status = "running"; job.stage = "准备数据"; job.progress = 2; db.commit()
+    cancel = _DbCancellation(db, job_id); job.status = "running"; job.stage = "准备数据"; job.progress = 2; db.commit()
     def progress(value, stage):
         current = db.get(Job, job_id)
         if current and current.cancel_requested: raise RuntimeError("任务已取消")

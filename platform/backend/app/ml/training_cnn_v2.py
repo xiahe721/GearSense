@@ -158,6 +158,11 @@ def train_cnn_v2(resolved: ResolvedPlan, artifact_dir: Path, progress: Callable[
             "preprocessing_chain": resolved.preprocessing,
             "plan": resolved.plan.model_dump(),
             "scalogram": feature_spec["scalogram"],
+            "cnn_config": {
+                "depth": int(params.get("depth", 3)),
+                "base_channels": int(params.get("base_channels", 32)),
+                "dropout": float(params.get("dropout", 0.3)),
+            },
             "seed": resolved.plan.seed,
         },
         artifact,

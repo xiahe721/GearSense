@@ -26,8 +26,7 @@ from app.ml.data import (
     split_rows,
 )
 from app.ml.preprocessing import preprocess_segment
-from app.ml.trainers import TRAINERS, TrainerSpec, route_for, train
-from app.ml.trainers.cnn import train_cnn
+from app.ml.trainers import TRAINERS, TrainerSpec, route_for, train, train_cnn
 
 __all__ = [
     "FEATURE_MODES",

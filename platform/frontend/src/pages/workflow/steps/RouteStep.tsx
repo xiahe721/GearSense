@@ -38,8 +38,12 @@ export function RouteStep({
       draft.representation.kind = value as Plan["representation"]["kind"];
       if (value === "scalogram") {
         draft.task.type = "single";
+        const vibrationChannels = schema.dataset.channels
+          .filter((channel) => channel.role === "vibration")
+          .map((channel) => channel.index);
+        draft.representation.features = null;
         draft.representation.scalogram = {
-          channels: schema.dataset.channels.filter((channel) => channel.role === "vibration").map((channel) => channel.index),
+          channels: vibrationChannels.length ? vibrationChannels : schema.dataset.channels.map((channel) => channel.index),
           wavelet: "cmor1.5-1.0",
           n_scales: 40,
           f_lo_hz: 15,

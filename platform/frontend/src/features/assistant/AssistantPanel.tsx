@@ -263,6 +263,23 @@ function AssistantPanel({
                         )}
                     </div>
                   )}
+                  {turn.proposal && turn.proposal.kind === "custom_code" && (
+                    <div className="assistant-proposal">
+                      <b>自定义代码建议</b>
+                      <pre className="result">{turn.proposal.source}</pre>
+                      {turn.proposal.output_names.length > 0 && (
+                        <small>输出名：{turn.proposal.output_names.join("、")}</small>
+                      )}
+                      {turn.proposal.notes.map((note) => <p key={note} className="muted">{note}</p>)}
+                    </div>
+                  )}
+                  {turn.proposal && turn.proposal.kind === "plan_patch" && (
+                    <div className="assistant-proposal">
+                      <b>配置修改建议</b>
+                      <pre className="result">{JSON.stringify(turn.proposal.patch ?? [], null, 2)}</pre>
+                      {turn.proposal.notes.map((note) => <p key={note} className="muted">{note}</p>)}
+                    </div>
+                  )}
                   {turn.proposal && turn.proposal.kind === "training_plan" && (
                     <TrainingPlanCard
                       proposal={turn.proposal}
