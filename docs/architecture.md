@@ -36,7 +36,7 @@ The production Compose stack uses Nginx to serve the built frontend and proxy AP
 | `platform/frontend/src/App.tsx` | Session gate, route selection, page composition, and assistant proposal hand-off. |
 | `platform/frontend/src/shell/` | Application chrome: desktop and mobile navigation, top bars, theme and account menus. |
 | `platform/frontend/src/app/` | Navigation table, display formatters, and the session hook. |
-| `platform/frontend/src/pages/` | One directory per page; each page owns its queries, local state, and view markup. |
+| `platform/frontend/src/pages/` | One directory per page; each page owns its queries, local state, and view markup. The training wizard lives under `pages/workflow/`. |
 | `platform/frontend/src/components/` | Shared MDUI primitives such as panel, notice, select bridge, record actions, and insights. |
 | `platform/frontend/src/features/` | Focused slices: the analysis assistant and evaluation views. |
 | `platform/frontend/src/api/client.ts` | API types, bearer-token attachment, request errors, and upload helpers. |
@@ -45,7 +45,10 @@ The production Compose stack uses Nginx to serve the built frontend and proxy AP
 | `platform/backend/app/main.py` | FastAPI construction, startup lifecycle, middleware, router registration, health route, and optional built-frontend mount. |
 | `platform/backend/app/api/v1/` | Versioned HTTP routes: parse the request, enforce access, delegate to one service call. |
 | `platform/backend/app/services/` | Use cases shared by routes, the worker, and future assistant tools. |
-| `platform/backend/app/contracts.py` | `TrainingPlan`: the typed, versioned training configuration (the request schema inherits it). |
+| `platform/backend/app/contracts/` | `PlanV2` (the versioned training plan) and the v1 legacy shape used only for old records. |
+| `platform/backend/app/ml/plan_resolver.py` | The single resolver shared by preview, submit, training, and prediction. |
+| `platform/backend/app/ml/splits.py` | One file/group-aware split engine for every route. |
+| `platform/backend/app/custom_code/` | AST guard and bounded sandbox for user preprocessing/feature snippets. |
 | `platform/backend/app/capabilities.py` | What one dataset supports, with availability, reasons, and defaults. |
 | `platform/backend/app/assistant/` | Optional analysis assistant: read-only tools, one event stream, no writes. |
 | `platform/backend/app/errors.py` | `DomainError`: an HTTP error that also carries a stable `code`. |

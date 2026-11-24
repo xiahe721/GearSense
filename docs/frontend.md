@@ -10,6 +10,7 @@ Key files:
 - `platform/frontend/src/App.tsx`: session gate, route selection, page composition, and the assistant proposal hand-off. It should not grow page markup.
 - `platform/frontend/src/app/`: navigation table and page guards (`navigation.ts`), shared display formatters (`formatters.ts`), and the API-backed session hook (`useSession.ts`).
 - `platform/frontend/src/shell/`: application chrome. `AppShell.tsx` renders desktop and mobile navigation and top bars; `AppMenus.tsx` owns the theme, color, and account menus.
+- `platform/frontend/src/pages/workflow/`: the plan-v2 wizard: schema/preview hooks, plan reducer, MDUI controls, dynamic steps, and the right-hand step/summary rail.
 - `platform/frontend/src/pages/`: one folder per page (`dashboard`, `datasets`, `import`, `workflow`, `jobs`, `models`, `predict`, `profile`, `admin`, `login`). A page owns its queries, local state, actions, and markup.
 - `platform/frontend/src/pages/datasets/panels/`: dataset overview, quality, distribution charts, signal analysis, record table, and channel-definition panels.
 - `platform/frontend/src/pages/import/`: the import wizard, field-mapping editor, processed-preview panel, and shared draft types.
@@ -26,6 +27,7 @@ Key files:
 - Shared components in `components/` are presentational and do not fetch data or read the session. Data fetching belongs to the page or to a dedicated feature slice.
 - Feature slices in `features/` may use the API client and shared components, but not page modules.
 - Keep state close to the page or feature that owns it. Reduce duplication by moving repeated controls up to `components/` or `shell/`, not by adding another styling or API system.
+- The training wizard reads `plan-schema` for every option and sends `plan-preview` after edits. It never hard-codes model or feature choices. The right rail is the only step/summary surface; the global drawer remains the left navigation.
 - `JobsPage` owns the job queries and scroll behavior; `JobList` and `JobDetail` are its view slices. Derived evaluation rendering lives in `features/evaluation/`.
 - `DatasetDetail` owns dataset exploration state and queries; its panels under `datasets/panels/` are presentational. An import mapping editor receives state and setters from the wizard rather than fetching on its own.
 
