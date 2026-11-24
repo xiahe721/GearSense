@@ -64,56 +64,66 @@ def job_card(db: Session, user: User, job_id: str) -> dict:
 
 
 def suggest_training_plan(db: Session, user: User, version_id: str, task_type: str = "single") -> dict:
-    """A training plan proposal built from what the dataset supports.
+    """A v2 training-plan proposal built from what the dataset supports."""
+    from app.contracts import PlanV2
 
-    Read-only: the caller decides whether to create a job with it.
-    """
-    capabilities = datasets_service.capabilities_for(db, version_id)
-    if task_type not in capabilities.get("defaults", {}):
+    schema = datasets_service.plan_schema_for(db, version_id)
+    if task_type not in {item["id"] for item in schema.get("tasks", [])}:
         raise DomainError(422, f"未知的任务类型: {task_type}", code="TASK_TYPE_UNKNOWN", field="task_type")
-    task = next(item for item in capabilities["task_types"] if item["id"] == task_type)
+    task = next(item for item in schema["tasks"] if item["id"] == task_type)
     if not task["available"]:
         raise DomainError(422, str(task["reason"]), code="TASK_TYPE_UNAVAILABLE", field="task_type")
-    plan = TrainingPlan.model_validate(
-        {"dataset_version_id": version_id, "task_type": task_type, **capabilities["defaults"][task_type]}
+    family = "compound" if task_type == "multilabel" else schema["defaults"]["family"]
+    family_def = next(item for item in schema["representations"][0]["families"] if item["id"] == family)
+    groups = [
+        {
+            "id": group["id"],
+            "enabled": True,
+            "channels": [channel["index"] for channel in schema["dataset"]["channels"]],
+            "features": [],
+            "params": {param["id"]: param.get("default") for param in group.get("params", [])},
+        }
+        for group in family_def.get("groups", [])
+    ]
+    model_id = schema["defaults"]["model_id"] if task_type == "single" else "random_forest"
+    plan = PlanV2.model_validate(
+        {
+            "dataset_version_id": version_id,
+            "task": {"type": task_type},
+            "representation": {
+                "kind": "features",
+                "features": {
+                    "family": family,
+                    "channels": [channel["index"] for channel in schema["dataset"]["channels"]],
+                    "groups": groups,
+                },
+            },
+            "model": {"model_id": model_id, "params": {}},
+        }
     )
-    try:
-        require_consistent(plan)
-    except TrainingPlanError as exc:
-        raise DomainError(422, str(exc), code="PLAN_INCONSISTENT") from exc
-    mode = next((item for item in capabilities["feature_modes"] if item["id"] == plan.feature_mode), None)
-    split = next((item for item in capabilities["split_strategies"] if item["id"] == plan.split_strategy), None)
-    model_id = plan.multi_model if task_type == "multilabel" else plan.model_id
-    catalogue = capabilities["multilabel_models"] if task_type == "multilabel" else capabilities["models"]
-    model = next((item for item in catalogue if item["id"] == model_id), {"id": model_id, "label": model_id})
+    from app.db.models import DatasetVersion
+
+    dataset = db.get(DatasetVersion, version_id)
+    if not dataset:
+        raise DomainError(404, "数据集版本不存在", code="DATASET_NOT_FOUND")
+    resolved = resolve_plan(plan, snapshot_from_version(dataset), purpose="preview")
+    model = next((item for item in schema["models"] if item["id"] == model_id), {"id": model_id, "label": model_id})
     return {
         "kind": "training_plan",
         "dataset": {
             "version_id": version_id,
-            "segments": capabilities["summary"]["segment_count"],
-            "files": capabilities["summary"]["file_count"],
-            "classes": capabilities["summary"]["class_count"],
+            "segments": schema["dataset"].get("segment_count", 0),
+            "files": schema["dataset"].get("file_count", 0),
+            "classes": schema["dataset"].get("class_count", 0),
         },
         "plan": plan.model_dump(),
-        "route": plan.route,
-        "feature_mode": {
-            "id": plan.feature_mode,
-            "label": (mode or {}).get("label", plan.feature_mode),
-            "dimension": (mode or {}).get("dimension"),
-        },
+        "route": resolved.route,
+        "feature_mode": {"id": family, "label": family_def.get("label", family), "dimension": resolved.dimension},
         "model": {"id": model_id, "label": model["label"]},
-        "split": {"id": plan.split_strategy, "label": (split or {}).get("label", plan.split_strategy)},
-        "requirements": task["requirements"],
-        "notes": [
-            f"{item['id']}: {item['reason']}"
-            for item in capabilities["split_strategies"]
-            if not item["available"] and task_type in item["task_types"]
-        ],
-        "blocked": [
-            f"{item['id']}: {item['reason']}"
-            for item in capabilities["trainers"] + capabilities["feature_modes"]
-            if not item["available"]
-        ],
+        "split": {"id": plan.split.strategy, "label": plan.split.strategy},
+        "requirements": [],
+        "notes": [item["message"] for item in resolved.warnings],
+        "blocked": [item["message"] for item in resolved.blockers],
     }
 
 

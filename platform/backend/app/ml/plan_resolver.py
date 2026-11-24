@@ -269,6 +269,8 @@ def resolve_plan(
     if plan.model.search.mode != "none" and not plan.model.search.space:
         raise DomainError(422, "启用超参数搜索时必须提供搜索空间", code="SEARCH_SPACE_REQUIRED", field="model.search.space")
 
+    if plan.task.type == "multilabel" and plan.split.strategy == "random_grouped":
+        raise DomainError(422, "复合故障多标签只支持文件内时间切分或整份来源文件隔离", code="SPLIT_INVALID", field="split.strategy")
     try:
         split = build_split(
             values,
@@ -354,6 +356,7 @@ def plan_schema(snapshot: DatasetSnapshot) -> dict[str, Any]:
             "window": spec.window,
             "band_limit_hz": spec.band_limit_hz,
             "channels": [channel.to_metadata() for channel in spec.channels],
+            "segment_count": len(rows),
             "class_count": len(snapshot.class_labels),
             "file_count": len({row.get("file") for row in rows}),
             "group_count": len({row.get("group_id") or row.get("file") for row in rows}),

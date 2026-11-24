@@ -20,7 +20,9 @@ MAX_CONFUSIONS = 3
 def _task_type(config: Mapping[str, Any], result: Mapping[str, Any]) -> str:
     if result.get("task_type") == "multilabel":
         return "multilabel"
-    return "multilabel" if str(config.get("task_type") or "").lower() == "multilabel" else "single"
+    plan_task = str((((config.get("plan") or {}).get("task") or {}).get("type")) or "")
+    configured = plan_task or str(config.get("task_type") or "")
+    return "multilabel" if configured.lower() == "multilabel" else "single"
 
 
 def _is_multilabel(config: Mapping[str, Any], result: Mapping[str, Any]) -> bool:
@@ -187,12 +189,12 @@ def run_card(job, baseline=None) -> dict:
         "task_type": task,
         "route": result.get("route"),
         "dataset": result.get("dataset") or config.get("dataset_name") or config.get("dataset_id"),
-        "model": result.get("model") or config.get("model_id"),
+        "model": result.get("model") or config.get("model_id") or ((config.get("plan") or {}).get("model") or {}).get("model_id"),
         "plan": {
-            "feature_mode": result.get("feature_mode") or config.get("feature_mode"),
+            "feature_mode": result.get("feature_mode") or config.get("feature_mode") or (((config.get("plan") or {}).get("representation") or {}).get("features") or {}).get("family"),
             "feature_count": result.get("feature_count"),
             "channels": len(result.get("channels") or config.get("channels") or []),
-            "preprocessing": config.get("preprocessing"),
+            "preprocessing": config.get("preprocessing") or [step.get("op") for step in ((config.get("plan") or {}).get("preprocessing") or {}).get("steps") or [] if step.get("enabled", True)],
             "split": result.get("split"),
         },
         "headline": {

@@ -215,14 +215,23 @@ def run_insights(db: Session, job_id: str, user: User) -> dict:
             .order_by(Job.created_at.desc())
             .limit(50)
         ).all()
-        dataset_id = (job.config or {}).get("dataset_version_id")
-        task_type = str((job.config or {}).get("task_type") or "single")
+        job_config = job.config or {}
+        plan = job_config.get("plan") or {}
+        dataset_id = job_config.get("dataset_version_id") or plan.get("dataset_version_id")
+        task_type = str((plan.get("task") or {}).get("type") or job_config.get("task_type") or "single")
         baseline = next(
             (
                 other
                 for other in siblings
-                if (other.config or {}).get("dataset_version_id") == dataset_id
-                and str((other.config or {}).get("task_type") or "single") == task_type
+                if (
+                    (other.config or {}).get("dataset_version_id")
+                    or ((other.config or {}).get("plan") or {}).get("dataset_version_id")
+                ) == dataset_id
+                and str(
+                    ((other.config or {}).get("plan") or {}).get("task", {}).get("type")
+                    or (other.config or {}).get("task_type")
+                    or "single"
+                ) == task_type
             ),
             None,
         )

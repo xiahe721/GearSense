@@ -23,7 +23,7 @@ export function SplitStep({
         onChange={(event) => update((draft) => { draft.split.strategy = event.target.value as Plan["split"]["strategy"]; })}
       >
         {schema.splits.map((item) => (
-          <option key={item.id} value={item.id} disabled={!item.available}>{item.label}</option>
+          <option key={item.id} value={item.id} disabled={!item.available || (plan.task.type === "multilabel" && item.id === "random_grouped")}>{item.label}</option>
         ))}
       </select>
       <div className="param-row">

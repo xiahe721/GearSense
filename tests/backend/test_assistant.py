@@ -161,7 +161,7 @@ class ToolGatewayTests(AssistantTestCase):
         self.assertGreaterEqual(proposal["dataset"]["segments"], 1)
         self.assertTrue(proposal["feature_mode"]["label"])
         self.assertTrue(proposal["model"]["label"])
-        self.assertEqual(proposal["plan"]["task_type"], "single")
+        self.assertEqual(proposal["plan"]["task"]["type"], "single")
 
     def test_suggestion_is_a_plan_and_creates_nothing(self) -> None:
         version_id = self.add_dataset(Path(tempfile.mkdtemp()))
@@ -169,8 +169,8 @@ class ToolGatewayTests(AssistantTestCase):
         self.assertTrue(result["ok"])
         plan = result["data"]["plan"]
         self.assertEqual(plan["dataset_version_id"], version_id)
-        self.assertEqual(plan["task_type"], "single")
-        self.assertEqual(result["data"]["route"], "single_label")
+        self.assertEqual(plan["task"]["type"], "single")
+        self.assertEqual(result["data"]["route"], "features")
         with self.session_factory() as db:
             from app.db.models import Job
 

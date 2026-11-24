@@ -58,6 +58,42 @@ export function PreprocessStep({
             ))}
           </mdui-menu>
         </mdui-dropdown>
+        {steps.some((step) => step.op === "trim" && step.enabled) && (
+          <mdui-button
+            variant="outlined"
+            onClick={() => {
+              const index = steps.findIndex((step) => step.op === "trim" && step.enabled);
+              const file = schema.dataset.first_file;
+              if (index < 0 || !file) return;
+              setMessage("正在分析启动段…");
+              previewPreprocessing(schema.dataset.version_id, { file, start: 0, length: 8192, channel: 0, chain: [] })
+                .then((result) => {
+                  const values = result.original;
+                  const tail = values.slice(Math.floor(values.length * 0.8));
+                  const mean = tail.reduce((sum, value) => sum + value, 0) / Math.max(tail.length, 1);
+                  const dev = tail.map((value) => Math.abs(value - mean));
+                  dev.sort((a, b) => a - b);
+                  const mad = dev[Math.floor(dev.length / 2)] || 0;
+                  const threshold = 3 * mad;
+                  let run = 0;
+                  const hold = Math.max(1, Math.floor(result.sample_rate_hz * 0.5));
+                  let detected = 0;
+                  for (let position = 0; position < values.length; position += 1) {
+                    run = Math.abs(values[position] - mean) <= threshold ? run + 1 : 0;
+                    if (run >= hold) { detected = position - Math.floor(hold / 2); break; }
+                  }
+                  update((draft) => {
+                    draft.preprocessing.steps[index].params.mode = "auto_settle";
+                    draft.preprocessing.steps[index].params.seconds = Math.max(0, Math.round(detected / result.sample_rate_hz * 100) / 100);
+                  });
+                  setMessage(detected ? `检测到启动段约 ${(detected / result.sample_rate_hz).toFixed(2)} 秒，可在参数中覆盖` : "未检测到明显启动段，保持 0 秒");
+                })
+                .catch((error) => setMessage(error instanceof Error ? error.message : "检测失败"));
+            }}
+          >
+            检测启动段
+          </mdui-button>
+        )}
         {steps.length > 0 && (
           <mdui-button
             variant="tonal"
