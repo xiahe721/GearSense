@@ -234,6 +234,115 @@ def propose_import_mapping(
 
 
 
+def _next_experiment_v2(db, user, job, card, config, model_id, feature_mode, split_strategy):
+    from app.contracts import PlanV2
+    from app.ml.feature_plan import build_feature_plan
+    from app.ml.plan_resolver import resolve_plan, snapshot_from_version
+    from app.db.models import DatasetVersion
+
+    dataset = db.get(DatasetVersion, config.get("dataset_version_id"))
+    if not dataset:
+        raise DomainError(404, "数据集版本不存在", code="DATASET_NOT_FOUND")
+    base = PlanV2.model_validate(config["plan"])
+    capabilities = datasets_service.capabilities_for(db, base.dataset_version_id)
+    pseudo = {
+        "task_type": base.task.type,
+        "model_id": base.model.model_id,
+        "multi_model": base.model.model_id,
+        "feature_mode": base.representation.features.family if base.representation.features else "compound",
+        "split_strategy": base.split.strategy,
+    }
+    actions = next_steps.recommend(card, capabilities, pseudo)
+    updated = dict(config["plan"])
+    changes = []
+    for action in actions:
+        field = action["field"]
+        value = action["value"]
+        if model_id and field in {"model_id", "multi_model"}:
+            continue
+        if feature_mode and field == "feature_mode":
+            continue
+        if split_strategy and field == "split_strategy":
+            continue
+        if field == "model_id" or field == "multi_model":
+            updated.setdefault("model", {})["model_id"] = value
+        elif field == "split_strategy":
+            updated.setdefault("split", {})["strategy"] = value
+        elif field == "feature_mode":
+            updated.setdefault("representation", {})["kind"] = "features"
+            family = "compound" if value == "compound" else "manual"
+            schema = datasets_service.plan_schema_for(db, base.dataset_version_id)
+            family_def = next(item for item in schema["representations"][0]["families"] if item["id"] == family)
+            updated["representation"]["features"] = {
+                "family": family,
+                "channels": [channel["index"] for channel in schema["dataset"]["channels"]],
+                "groups": [
+                    {
+                        "id": group["id"],
+                        "enabled": True,
+                        "channels": [channel["index"] for channel in schema["dataset"]["channels"]],
+                        "features": [],
+                        "params": {param["id"]: param.get("default") for param in group.get("params", [])},
+                    }
+                    for group in family_def.get("groups", [])
+                ],
+            }
+        changes.append(action)
+    if model_id:
+        updated.setdefault("model", {})["model_id"] = model_id
+        changes.append({"field": "model_id", "value": model_id, "reason": "用户指定"})
+    if split_strategy:
+        updated.setdefault("split", {})["strategy"] = split_strategy
+        changes.append({"field": "split_strategy", "value": split_strategy, "reason": "用户指定"})
+    if feature_mode:
+        family = "compound" if feature_mode == "compound" else "manual"
+        schema = datasets_service.plan_schema_for(db, base.dataset_version_id)
+        family_def = next(item for item in schema["representations"][0]["families"] if item["id"] == family)
+        updated.setdefault("representation", {})["kind"] = "features"
+        updated["representation"]["features"] = {
+            "family": family,
+            "channels": [channel["index"] for channel in schema["dataset"]["channels"]],
+            "groups": [
+                {
+                    "id": group["id"],
+                    "enabled": True,
+                    "channels": [channel["index"] for channel in schema["dataset"]["channels"]],
+                    "features": [],
+                    "params": {param["id"]: param.get("default") for param in group.get("params", [])},
+                }
+                for group in family_def.get("groups", [])
+            ],
+        }
+    candidate = PlanV2.model_validate({**updated, "dataset_version_id": base.dataset_version_id})
+    resolved = resolve_plan(candidate, snapshot_from_version(dataset), purpose="preview")
+    if resolved.blockers:
+        raise DomainError(422, resolved.blockers[0]["message"], code=resolved.blockers[0]["code"])
+    return {
+        "kind": "training_plan",
+        "source_job_id": job.id,
+        "name": f"{base.name} · 迭代",
+        "dataset": {
+            "version_id": base.dataset_version_id,
+            "segments": len(resolved.rows),
+            "files": len({row.get("file") for row in resolved.rows}),
+            "classes": len({row.get("cls") for row in resolved.rows}),
+        },
+        "plan": candidate.model_dump(),
+        "route": resolved.route,
+        "feature_mode": {
+            "id": candidate.representation.features.family if candidate.representation.features else "compound",
+            "label": candidate.representation.features.family if candidate.representation.features else "compound",
+            "dimension": resolved.dimension,
+        },
+        "model": {"id": candidate.model.model_id, "label": candidate.model.model_id},
+        "split": {"id": candidate.split.strategy, "label": candidate.split.strategy},
+        "changes": changes,
+        "requirements": [],
+        "notes": [issue["message"] for issue in resolved.warnings],
+        "blocked": [issue["message"] for issue in resolved.blockers],
+    }
+
+
 def propose_next_experiment(
     db: Session,
     user: User,
@@ -256,6 +365,8 @@ def propose_next_experiment(
         raise DomainError(409, "只有已完成的任务才能生成下一轮建议", code="JOB_NOT_COMPLETED")
     card = jobs_service.run_insights(db, job_id, user)
     config = dict(job.config or {})
+    if int(config.get("schema_version") or 0) >= 2 and config.get("plan"):
+        return _next_experiment_v2(db, user, job, card, config, model_id, feature_mode, split_strategy)
     version_id = str(config.get("dataset_version_id") or "")
     capabilities = datasets_service.capabilities_for(db, version_id)
 
