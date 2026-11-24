@@ -130,7 +130,8 @@ def _search(estimator, space: dict[str, list[Any]], mode: str, budget: int, metr
     if not mapped:
         return estimator, {}, None
     cv = StratifiedKFold(n_splits=max(2, min(folds, int(min(np.bincount(y)))) if len(np.unique(y)) > 1 else 2), shuffle=True, random_state=seed)
-    common = dict(scoring=metric, cv=cv, n_jobs=1, refit=True)
+    scorer = {"macro_f1": "f1_macro", "accuracy": "accuracy", "weighted_f1": "f1_weighted"}.get(metric, "f1_macro")
+    common = dict(scoring=scorer, cv=cv, n_jobs=1, refit=True)
     if mode == "grid":
         search = GridSearchCV(estimator, mapped, **common)
     else:
