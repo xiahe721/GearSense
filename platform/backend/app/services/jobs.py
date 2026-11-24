@@ -192,16 +192,20 @@ def cancel(job_id: str, db: Session, user: User) -> dict:
 
 def retry(job_id: str, db: Session, user: User) -> dict:
     job = owned(db, job_id, user)
-    if job.status not in {"failed", "cancelled"}:
-        raise DomainError(409, "只有失败或已取消的任务可以重试", code="JOB_NOT_RETRYABLE")
-    config = dict(job.config)
-    config["retry_of"] = job.id
-    retry = Job(id=uuid.uuid4().hex, config=config, owner_id=user.id, stage="排队中")
+    if int((job.config or {}).get("schema_version") or 0) < 2:
+        raise DomainError(422, "旧版训练记录不能重试；请用新 Wizard 重新配置", code="LEGACY_JOB_NOT_RETRYABLE")
+    retry = Job(
+        id=uuid.uuid4().hex,
+        config=dict(job.config or {}),
+        owner_id=user.id,
+        stage="排队中",
+    )
     db.add(retry)
     db.commit()
     db.refresh(retry)
     enqueue(retry.id)
     return view(retry)
+
 
 
 def run_insights(db: Session, job_id: str, user: User) -> dict:

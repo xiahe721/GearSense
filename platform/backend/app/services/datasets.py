@@ -45,8 +45,11 @@ def view(item: DatasetVersion) -> dict:
     return {"id": item.id, "dataset_id": item.dataset_id, "version": item.version, "name": item.name, "source_uri": item.source_uri, "source_type": item.source_type, "status": item.status, "manifest": item.manifest, "owner_id": item.owner_id, "created_at": item.created_at}
 
 
-def list_versions(db: Session) -> list[dict]:
-    return [view(x) for x in db.scalars(select(DatasetVersion).order_by(DatasetVersion.created_at.desc())).all()]
+def list_versions(db: Session, user: User | None = None) -> list[dict]:
+    query = select(DatasetVersion).order_by(DatasetVersion.created_at.desc())
+    if user is not None and user.role != "admin":
+        query = query.where(DatasetVersion.owner_id == user.id)
+    return [view(x) for x in db.scalars(query).all()]
 
 
 INTERNAL_SEGMENT_FIELDS = {

@@ -8,8 +8,6 @@ from app.schemas.api import JobCreateRequest, JobRequest, RenameItemRequest
 from app.services import jobs as jobs_service
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
-run_router = APIRouter(prefix="/runs", tags=["runs"])
-
 
 @router.get("")
 def list_jobs(user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -48,29 +46,4 @@ def cancel_job(job_id: str, user: User = Depends(current_user), db: Session = De
 
 @router.post("/{job_id}/retry")
 def retry_job(job_id: str, user: User = Depends(require_roles("admin", "researcher")), db: Session = Depends(get_db)):
-    return jobs_service.retry(job_id, db, user)
-
-
-@run_router.get("")
-def list_runs(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return jobs_service.list_for(db, user)
-
-
-@run_router.get("/{job_id}")
-def get_run(job_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return jobs_service.view(jobs_service.owned(db, job_id, user))
-
-
-@run_router.post("/{job_id}/cancel")
-def cancel_run(job_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return jobs_service.cancel(job_id, db, user)
-
-
-@run_router.get("/{job_id}/insights")
-def run_insights(job_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return jobs_service.run_insights(db, job_id, user)
-
-
-@run_router.post("/{job_id}/retry")
-def retry_run(job_id: str, user: User = Depends(require_roles("admin", "researcher")), db: Session = Depends(get_db)):
     return jobs_service.retry(job_id, db, user)
