@@ -45,6 +45,13 @@ def _per_class(task: str, result: Mapping[str, Any], metrics: Mapping[str, Any])
     identifiers = [str(value) for value in result.get("class_ids") or []]
     names = [str(value) for value in result.get("classes") or []]
     recalls = [float(value) for value in metrics.get("recall") or []]
+    if not recalls and isinstance(metrics.get("confusion_matrix"), list):
+        matrix = metrics.get("confusion_matrix") or []
+        recalls = [
+            float(row[index]) / max(float(sum(row)), 1.0)
+            for index, row in enumerate(matrix)
+            if isinstance(row, list) and index < len(row)
+        ]
     return [
         {"id": identifier, "name": names[index] if index < len(names) else identifier, "recall": recalls[index]}
         for index, identifier in enumerate(identifiers)
