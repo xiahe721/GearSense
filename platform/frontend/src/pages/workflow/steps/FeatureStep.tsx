@@ -46,7 +46,7 @@ export function FeatureStep({
       <label className="native-field"><span>特征族</span></label>
       <MduiSegmented value={features.family} onChange={setFamily}>
         {(schema.representations.find((item) => item.id === "features")?.families ?? []).map((family) => (
-          <mdui-segmented-button key={family.id} value={family.id}>
+          <mdui-segmented-button key={family.id} value={family.id} disabled={!family.available}>
             {family.label}
           </mdui-segmented-button>
         ))}
