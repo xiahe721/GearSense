@@ -5,10 +5,8 @@ global constants, so imported datasets (for example the MCC5 gearbox
 benchmark) are described by their own manifest rather than by guessing from
 channel counts or file names.
 
-The A6 rotating-machinery datasets are kept as an explicit preset.  A dataset
-uses the preset when its channel roles match the A6 layout, which keeps the
-A6 experiment feature set available without treating every future dataset as
-if it had A6 physics.
+No dataset is detected as an A6 preset.  Channel roles, sample rate, window,
+and bandwidth always come from the dataset's own manifest.
 """
 
 from __future__ import annotations
@@ -177,40 +175,6 @@ def _positive_float(*values: object) -> float | None:
             return number
     return None
 
-
-# ---------------------------------------------------------------------------
-# A6 preset
-# ---------------------------------------------------------------------------
-
-A6_MANIFEST_FORMAT = "a6_dataset_clean"
-A6_SAMPLE_RATE_HZ = 5120.0
-A6_BAND_LIMIT_HZ = 2000.0
-A6_WINDOW = 2048
-
-#: display name, feature-name label, role, unit
-A6_CHANNEL_TABLE: tuple[tuple[str, str, ChannelRole, str], ...] = (
-    ("Ch1 电机振动", "Ch1电机", ChannelRole.VIBRATION, "g"),
-    ("Ch2 行星齿轮箱 x", "Ch2行星x", ChannelRole.VIBRATION, "g"),
-    ("Ch3 行星齿轮箱 y", "Ch3行星y", ChannelRole.VIBRATION, "g"),
-    ("Ch4 行星齿轮箱 z", "Ch4行星z", ChannelRole.VIBRATION, "g"),
-    ("Ch5 电机扭矩", "Ch5扭矩", ChannelRole.TORQUE, "N·m"),
-    ("Ch6 减速器 x", "Ch6减速x", ChannelRole.VIBRATION, "g"),
-    ("Ch7 减速器 y", "Ch7减速y", ChannelRole.VIBRATION, "g"),
-    ("Ch8 减速器 z", "Ch8减速z", ChannelRole.VIBRATION, "g"),
-)
-
-A6_CHANNELS: tuple[ChannelSpec, ...] = tuple(
-    ChannelSpec(index=index, name=name, role=role, unit=unit, source_column=name, label=label)
-    for index, (name, label, role, unit) in enumerate(A6_CHANNEL_TABLE)
-)
-A6_CHANNEL_NAMES: tuple[str, ...] = tuple(channel.name for channel in A6_CHANNELS)
-A6_CHANNEL_LABELS: tuple[str, ...] = tuple(channel.label for channel in A6_CHANNELS)
-A6_SPEC = DatasetSpec(
-    sample_rate_hz=A6_SAMPLE_RATE_HZ,
-    channels=A6_CHANNELS,
-    window=A6_WINDOW,
-    band_limit_hz=A6_BAND_LIMIT_HZ,
-)
 
 
 def _channels_from_overview(

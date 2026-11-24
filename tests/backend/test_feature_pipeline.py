@@ -17,8 +17,8 @@ from fastapi import HTTPException
 from app.services.imports import package_root, segment_preview
 from app.services.jobs import validate_feature_request
 from app.datasets.adapters import build_normalized_dataset
+from app.datasets.legacy_a6 import A6_SPEC
 from app.ml.dataset_spec import (
-    A6_SPEC,
     ChannelRole,
     ChannelSpec,
     DatasetSpec,

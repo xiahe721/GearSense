@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
-from app.ml.dataset_spec import A6_BAND_LIMIT_HZ, A6_CHANNELS, A6_CHANNEL_LABELS, A6_SAMPLE_RATE_HZ
+from app.datasets.legacy_a6 import A6_BAND_LIMIT_HZ, A6_CHANNELS, A6_CHANNEL_LABELS, A6_SAMPLE_RATE_HZ
 
 # ---- A6 preset constants (shared by experiments and the compact feature set) ----
 FS = A6_SAMPLE_RATE_HZ

@@ -177,10 +177,20 @@ def delete(job_id: str, db: Session, user: User) -> dict:
     artifact_directory = (artifact_root / job.id).resolve()
     if artifact_directory.parent != artifact_root:
         raise DomainError(400, "任务文件路径无效", code="JOB_ARTIFACT_INVALID")
+    remote_artifact = (job.result or {}).get("artifact_uri")
     db.delete(job)
     db.commit()
     if artifact_directory.exists():
         shutil.rmtree(artifact_directory)
+    if isinstance(remote_artifact, str) and remote_artifact.startswith("s3://"):
+        from app.storage.object_store import delete_uri
+
+        try:
+            delete_uri(remote_artifact)
+        except Exception:
+            # The database record is already gone; a transient object-store
+            # failure must not make the delete endpoint lie about it.
+            pass
     return {"id": job_id, "status": "deleted"}
 
 

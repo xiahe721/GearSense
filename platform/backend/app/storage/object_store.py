@@ -59,3 +59,11 @@ def download_uri(uri: str, destination: Path) -> None:
         client().download_file(bucket, key, str(destination))
         return
     raise ValueError(f"不支持的模型文件 URI: {uri}")
+
+
+def delete_uri(uri: str) -> None:
+    """Delete one object-store artifact; local files are left to the caller."""
+    parsed = urlparse(uri)
+    if parsed.scheme == "s3":
+        bucket = parsed.netloc or settings.object_storage_bucket
+        client().delete_object(Bucket=bucket, Key=parsed.path.lstrip("/"))

@@ -1,6 +1,6 @@
 from __future__ import annotations
 from datetime import datetime, timezone
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.session import Base
 
@@ -17,7 +17,7 @@ class User(Base):
 
 class DatasetVersion(Base):
     __tablename__ = "dataset_versions"
-    __table_args__ = (UniqueConstraint("dataset_id", "version", name="uq_dataset_versions_dataset_version"),)
+    __table_args__ = (Index("ux_dataset_versions_dataset_version", "dataset_id", "version", unique=True),)
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     dataset_id: Mapped[str] = mapped_column(String(120), index=True)
     version: Mapped[str] = mapped_column(String(64))
@@ -55,7 +55,7 @@ class Workflow(Base):
 
 class RegisteredModel(Base):
     __tablename__ = "registered_models"
-    __table_args__ = (UniqueConstraint("job_id", name="uq_registered_models_job_id"),)
+    __table_args__ = (Index("ux_registered_models_job_id", "job_id", unique=True),)
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     name: Mapped[str] = mapped_column(String(255), index=True)
     version: Mapped[str] = mapped_column(String(64))

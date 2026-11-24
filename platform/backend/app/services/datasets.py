@@ -28,12 +28,8 @@ from app.db.models import DatasetSegment, DatasetVersion, Job, User
 from app.datasets.adapters import SUPPORTED_SUFFIXES, inspect_source_file
 from app.errors import DomainError
 from app.insights import dataset_card
-from app.ml.dataset_spec import (
-    A6_CHANNEL_NAMES,
-    A6_SAMPLE_RATE_HZ,
-    DatasetSpecError,
-    dataset_spec_from_manifest,
-)
+from app.datasets.legacy_a6 import A6_CHANNEL_NAMES, A6_SAMPLE_RATE_HZ
+from app.ml.dataset_spec import DatasetSpecError, dataset_spec_from_manifest
 from app.ml.feature_registry import feature_options
 from app.ml.features import CLASS_CN
 from app.ml.training import dataset_root, legacy_dataset, split_rows
