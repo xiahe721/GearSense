@@ -122,6 +122,9 @@ def create_v2(payload: JobCreateRequest, db: Session, user: User) -> dict:
         "name": payload.name,
         "plan": payload.plan.model_dump(),
         "dataset_snapshot": snapshot.model_dump(),
+        "dataset_version_id": payload.plan.dataset_version_id,
+        "task_type": payload.plan.task.type,
+        "model_id": payload.plan.model.model_id,
     }
     job = Job(id=uuid.uuid4().hex, config=config, owner_id=user.id, stage="排队中")
     db.add(job)
