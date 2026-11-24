@@ -235,6 +235,7 @@ def propose_import_mapping(
 
 
 def _next_experiment_v2(db, user, job, card, config, model_id, feature_mode, split_strategy):
+    from app.insights import next as next_steps
     from app.contracts import PlanV2
     from app.ml.feature_plan import build_feature_plan
     from app.ml.plan_resolver import resolve_plan, snapshot_from_version
