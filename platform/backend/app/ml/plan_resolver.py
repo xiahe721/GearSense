@@ -21,6 +21,7 @@ from app.ml.model_catalog import ModelError, resolve_model
 from app.ml.preprocessing_chain import PreprocessError, compile_chain
 from app.ml.splits import DEFAULT_RATIOS, SplitAssignment, build_split
 from app.storage.uri import path_from_uri
+from app.config import settings
 
 MAX_DIMENSION = 20_000
 MAX_WINDOWS = 200_000
@@ -209,6 +210,8 @@ def resolve_plan(
         features = representation.features
         assert features is not None
         family = features.family
+        if family == "custom" and not settings.custom_code_enabled:
+            raise DomainError(422, "当前部署关闭了自定义代码；请选择内置特征族", code="CUSTOM_CODE_DISABLED", field="representation.features.family")
         groups = [group.model_dump() for group in features.groups]
         if not groups:
             from app.ml.compound_features import GROUPS as COMPOUND_GROUPS
@@ -247,6 +250,8 @@ def resolve_plan(
         if float(scalogram["f_lo_hz"]) >= float(scalogram["f_hi_hz"]):
             blockers.append(_blocker("SCALOGRAM_BAND_INVALID", "最低频率必须低于最高频率", step="scalogram"))
 
+    if not settings.custom_code_enabled and any(step.op == "custom" and step.enabled for step in plan.preprocessing.steps):
+        raise DomainError(422, "当前部署关闭了自定义代码；请移除自定义变换", code="CUSTOM_CODE_DISABLED", field="preprocessing")
     try:
         preprocessing = compile_chain([step.model_dump() for step in plan.preprocessing.steps])
     except PreprocessError as exc:
@@ -393,7 +398,7 @@ def plan_schema(snapshot: DatasetSnapshot) -> dict[str, Any]:
                         ],
                         "available": True,
                     },
-                    {"id": "custom", "label": "自定义特征", "groups": [], "available": True, "code_api": 1},
+                    {"id": "custom", "label": "自定义特征", "groups": [], "available": settings.custom_code_enabled, "code_api": 1},
                 ],
             },
             {
@@ -424,7 +429,7 @@ def plan_schema(snapshot: DatasetSnapshot) -> dict[str, Any]:
             {"id": "random_grouped", "label": "按来源分组随机切分", "available": True, "params": []},
         ],
         "limits": {"max_dimension": MAX_DIMENSION, "max_windows": MAX_WINDOWS, "max_channels": MAX_CHANNELS},
-        "custom_code_enabled": True,
+        "custom_code_enabled": settings.custom_code_enabled,
         "defaults": {
             "task_type": "single",
             "representation": "features",

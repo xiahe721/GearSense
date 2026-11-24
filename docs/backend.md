@@ -120,6 +120,7 @@ This is still a spike: no sessions, no stored proposals, and no writes.
 | `A6_DATABASE_URL` | SQLAlchemy database URL. | SQLite database under the data root. |
 | `A6_REDIS_URL` | Redis connection used by RQ. | Local Redis on the default port. |
 | `A6_ALLOWED_IMPORT_ROOTS` | Comma-separated mounted-import allowlist. | The configured data root. |
+| `A6_CUSTOM_CODE_ENABLED` | Allow sandboxed custom preprocessing/feature snippets. | On outside production, off in production unless explicitly enabled. |
 | `A6_SECRET_KEY` | Signs bearer tokens. | Development-only key; replace before deployment. |
 | `A6_BOOTSTRAP_ADMIN_USERNAME` | Username created during first bootstrap. | `admin`. |
 | `A6_BOOTSTRAP_ADMIN_PASSWORD` | Password used only when bootstrap creates the account. | `change-me`. |
