@@ -16,7 +16,7 @@ from collections import Counter
 from pathlib import Path
 
 import numpy as np
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import capabilities
@@ -525,6 +525,75 @@ def signal_preview(
     }
 
 
+def _indexed_row(row: DatasetSegment) -> dict:
+    return {
+        "file": row.file,
+        "cls": row.cls,
+        "cls_cn": row.cls_cn,
+        "labels": row.labels,
+        "start": str(row.start),
+        "length": str(row.length),
+        "group_id": row.group_id,
+        "sample_rate_hz": str(row.sample_rate_hz),
+        "split": row.split,
+        **{f"meta_{key}": str(value) for key, value in (row.meta_json or {}).items()},
+    }
+
+
+def _segment_page_indexed(db: Session, version_id: str, limit: int, offset: int) -> dict:
+    base = select(DatasetSegment).where(DatasetSegment.version_id == version_id)
+    total = db.scalar(select(func.count()).select_from(DatasetSegment).where(DatasetSegment.version_id == version_id)) or 0
+    rows = db.scalars(base.order_by(DatasetSegment.file, DatasetSegment.start).offset(offset).limit(limit)).all()
+    class_rows = db.execute(
+        select(DatasetSegment.cls, DatasetSegment.cls_cn, DatasetSegment.split, func.count())
+        .where(DatasetSegment.version_id == version_id)
+        .group_by(DatasetSegment.cls, DatasetSegment.cls_cn, DatasetSegment.split)
+    ).all()
+    classes: dict[str, dict] = {}
+    split_summary = {name: 0 for name in ("train", "gap", "validation", "test")}
+    for cls, cls_cn, split, count in class_rows:
+        entry = classes.setdefault(str(cls), {"id": str(cls), "name": cls_cn or str(cls), "segments": 0, "train": 0, "gap": 0, "validation": 0, "test": 0})
+        entry["segments"] += int(count)
+        if split in entry:
+            entry[split] += int(count)
+            split_summary[split] += int(count)
+    facets_classes = sorted({str(value) for value in db.scalars(select(DatasetSegment.cls).where(DatasetSegment.version_id == version_id).distinct())})
+    facets_groups = sorted({str(value) for value in db.scalars(select(DatasetSegment.group_id).where(DatasetSegment.version_id == version_id).distinct())})
+    file_rows = db.execute(
+        select(DatasetSegment.file, DatasetSegment.cls, func.count())
+        .where(DatasetSegment.version_id == version_id)
+        .group_by(DatasetSegment.file, DatasetSegment.cls)
+    ).all()
+    files: dict[str, dict] = {}
+    for filename, cls, count in file_rows:
+        entry = files.setdefault(str(filename), {"file": str(filename), "segments": 0, "classes": []})
+        entry["segments"] += int(count)
+        if str(cls) not in entry["classes"]:
+            entry["classes"].append(str(cls))
+    return {
+        "rows": [
+            {
+                "file": row.file,
+                "class": row.cls,
+                "label": row.cls_cn,
+                "group": row.group_id,
+                "split": row.split,
+                "start": row.start,
+                "length": row.length,
+                "sample_rate_hz": row.sample_rate_hz,
+                "metadata": {key: value for key, value in (row.meta_json or {}).items()},
+            }
+            for row in rows
+        ],
+        "total": total,
+        "columns": ["file", "class", "label", "group", "split", "start", "length", "sample_rate_hz"],
+        "facets": {"classes": facets_classes, "groups": facets_groups, "splits": ["train", "gap", "validation", "test"]},
+        "metadata_facets": {},
+        "summary": {"classes": list(classes.values()), "splits": [{"name": name, "count": count} for name, count in split_summary.items()]},
+        "files": list(files.values()),
+    }
+
+
 def segment_page(
     db: Session,
     version_id: str,
@@ -543,7 +612,10 @@ def segment_page(
     segments = root / "segments.csv"
     if not segments.exists():
         raise DomainError(404, "该数据集没有可查看的 segments.csv", code="SEGMENTS_MISSING")
-    indexed = db.scalars(select(DatasetSegment).where(DatasetSegment.version_id == version_id)).all()
+    indexed_count = db.scalar(select(func.count()).select_from(DatasetSegment).where(DatasetSegment.version_id == version_id)) or 0
+    if indexed_count and not classes and not groups and split is None and not search and not metadata_filter:
+        return _segment_page_indexed(db, version_id, int(limit), int(offset))
+    indexed = db.scalars(select(DatasetSegment).where(DatasetSegment.version_id == version_id)).all() if indexed_count else []
     if indexed:
         raw_rows = [
             {
