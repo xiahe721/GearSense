@@ -12,7 +12,7 @@ def suggest_label(filename: str) -> str:
         (r"(?:^|[/_])chipped(?:[_./-]|$)", "chipped"),
         (r"(?:^|[/_])surface(?:[_./-]|$)", "surface"),
         (r"(?:^|[/_])miss(?:[_./-]|$)", "miss"),
-        (r"(?:^|[/_])root(?:[_./-]|$)", "root"),
+        (r"(?:^|[/_])root(?:[_./-]|$)", "teeth_crack"),
         (r"teeth[_ -]?break[_ -]?and[_ -]?bearing[_ -]?(?:outer|inner)", None),
         (r"gear[_ -]?pitting", "gear_pitting"),
         (r"gear[_ -]?wear", "gear_wear"),
@@ -46,7 +46,7 @@ def suggest_labels(filename: str) -> list[str]:
     rules = [
         (r"(?:^|[/_])chipped(?:[_./-]|$)", "chipped"),
         (r"(?:^|[/_])surface(?:[_./-]|$)", "surface"),
-        (r"(?:^|[/_])root(?:[_./-]|$)", "root"),
+        (r"(?:^|[/_])root(?:[_./-]|$)", "teeth_crack"),
         (r"teeth[_ -]?break|tooth[_ -]?break|broken[_ -]?tooth", "teeth_break"),
         (r"teeth[_ -]?crack|tooth[_ -]?crack|gear[_ -]?crack|root[_ -]?crack", "teeth_crack"),
         (r"miss(?:ing)?[_ -]?teeth", "miss_teeth"),

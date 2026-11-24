@@ -133,7 +133,7 @@ def extract(segment: np.ndarray, spec: DatasetSpec) -> np.ndarray:
     absolute_mean = np.mean(np.abs(centered), axis=0) + 1e-12
     peak = np.max(np.abs(centered), axis=0)
     second = np.mean(centered**2, axis=0) + 1e-12
-    kurtosis = np.mean(centered**4, axis=0) / (second**2 + 1e-12)
+    kurtosis = np.mean(centered**4, axis=0) / (second**2 + 1e-12) - 3.0
     skewness = np.mean(centered**3, axis=0) / rms**3
 
     raw_spectrum = np.abs(np.fft.rfft(centered, axis=0))

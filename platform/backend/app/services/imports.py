@@ -119,10 +119,13 @@ def prepare_upload(upload_id: str) -> tuple[Path, dict, Path]:
     if not extract_root.exists():
         extract_root.mkdir(exist_ok=True)
         with zipfile.ZipFile(uploaded) as archive:
+            root = extract_root.resolve()
             for member in archive.infolist():
                 target = (extract_root / member.filename).resolve()
-                if not str(target).startswith(str(extract_root.resolve()) + "/"):
-                    raise DomainError(400, "压缩包包含非法路径", code="PACKAGE_UNSAFE_PATH")
+                try:
+                    target.relative_to(root)
+                except ValueError as exc:
+                    raise DomainError(400, "压缩包包含非法路径", code="PACKAGE_UNSAFE_PATH") from exc
             archive.extractall(extract_root)
     return directory, data, package_root(extract_root)
 
