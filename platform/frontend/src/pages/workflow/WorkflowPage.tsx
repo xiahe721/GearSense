@@ -2,7 +2,7 @@ import { createElement, useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { request } from "../../api/client";
-import type { Dataset, TrainingPlanProposal } from "../../api/client";
+import type { CustomCodeProposal, Dataset, TrainingPlanProposal } from "../../api/client";
 import { MduiSelect } from "../../components/MduiSelect";
 import { Notice } from "../../components/Notice";
 import { Panel } from "../../components/Panel";
@@ -31,10 +31,14 @@ function useSchema(versionId: string) {
 
 export function WorkflowPage({
   onSubmitted,
+  appliedCode,
+  onCodeApplied,
 }: {
   onSubmitted: () => void;
   appliedPlan: TrainingPlanProposal | null;
   onPlanApplied: () => void;
+  appliedCode: CustomCodeProposal | null;
+  onCodeApplied: () => void;
 }) {
   const location = useLocation();
   const [dataset, setDataset] = useState(
@@ -131,6 +135,49 @@ export function WorkflowPage({
         <>
           <div className="workflow-layout">
             <div className="workflow-editor">
+              {appliedCode && (
+                <Notice tone="info">
+                  助手生成了一段{appliedCode.code_kind === "feature" ? "自定义特征" : "自定义变换"}代码。
+                  <mdui-button
+                    variant="text"
+                    onClick={() => {
+                      if (!draft.plan) return;
+                      draft.update((next) => {
+                        if (appliedCode.code_kind === "feature") {
+                          next.representation.kind = "features";
+                          next.representation.features = {
+                            family: "custom",
+                            channels: next.representation.features?.channels ?? schema.data!.dataset.channels.map((channel) => channel.index),
+                            groups: [],
+                            custom: {
+                              language: "python",
+                              api_version: 1,
+                              source: appliedCode.source,
+                              output_names: appliedCode.output_names,
+                              sha256: null,
+                            },
+                          };
+                        } else {
+                          const op =
+                            next.preprocessing.steps.find((step) => step.op === "custom") ??
+                            { op: "custom", enabled: true, scope: "window" as const, channels: "all" as const, selected_channels: [], params: {}, custom: null };
+                          if (!next.preprocessing.steps.includes(op)) next.preprocessing.steps.push(op);
+                          op.custom = {
+                            language: "python",
+                            api_version: 1,
+                            source: appliedCode.source,
+                            sha256: null,
+                          };
+                        }
+                      });
+                      draft.setStep(appliedCode.code_kind === "feature" ? "features" : "preprocess");
+                      onCodeApplied();
+                    }}
+                  >
+                    应用到当前配置
+                  </mdui-button>
+                </Notice>
+              )}
               <Panel title={steps.find((step) => step.id === draft.step)?.label ?? "配置"}>
                 {renderStep()}
               </Panel>

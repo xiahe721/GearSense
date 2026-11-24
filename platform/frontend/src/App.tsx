@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import type {
+  CustomCodeProposal,
   ImportProposal,
   Proposal,
   TrainingPlanProposal,
@@ -42,6 +43,8 @@ function App() {
     useState<ImportProposal | null>(null);
   const [assistantPlan, setAssistantPlan] =
     useState<TrainingPlanProposal | null>(null);
+  const [assistantCode, setAssistantCode] =
+    useState<CustomCodeProposal | null>(null);
   const clearProposal = useCallback(() => setAssistantProposal(null), []);
   const clearPlan = useCallback(() => setAssistantPlan(null), []);
   const routePage = routeToPage(location.pathname);
@@ -65,9 +68,13 @@ function App() {
         setAssistantProposal(proposal);
         return;
       }
+      if (proposal.kind === "custom_code") {
+        setAssistantCode(proposal);
+        return;
+      }
       if (proposal.kind !== "training_plan") {
-        // Custom-code and plan-patch proposals are rendered inline; the user
-        // applies them in the owning step, never through the page router.
+        // Plan-patch proposals are rendered inline; the user applies them in
+        // the owning step, never through the page router.
         return;
       }
       setAssistantPlan(proposal);
@@ -265,6 +272,8 @@ function App() {
             onSubmitted={() => setPage("jobs")}
             appliedPlan={assistantPlan}
             onPlanApplied={clearPlan}
+            appliedCode={assistantCode}
+            onCodeApplied={() => setAssistantCode(null)}
           />
         );
       case "jobs":
