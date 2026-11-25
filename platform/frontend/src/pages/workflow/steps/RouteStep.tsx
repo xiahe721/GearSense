@@ -26,7 +26,8 @@ export function RouteStep({
           draft.representation.features.family = "compound";
           draft.representation.features.groups = groupDefaults(schema, "compound");
         }
-        draft.split.strategy = "file_disjoint";
+        const disjoint = schema.splits.find((item) => item.id === "file_disjoint");
+        draft.split.strategy = disjoint?.available === false ? "file_temporal" : "file_disjoint";
         draft.model.model_id = "random_forest";
         draft.model.params = {};
       }

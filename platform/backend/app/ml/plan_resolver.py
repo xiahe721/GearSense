@@ -362,6 +362,13 @@ def plan_schema(snapshot: DatasetSnapshot) -> dict[str, Any]:
     spec = spec_from_snapshot(snapshot)
     rows = load_rows(snapshot)
     has_fault = _has_fault_labels(snapshot, rows)
+    from app.ml.multilabel import labels_for_row
+
+    combo_groups: dict[tuple[str, ...], set[str]] = {}
+    for row in rows:
+        combo = labels_for_row(row)
+        combo_groups.setdefault(combo, set()).add(str(row.get("group_id") or row.get("file") or ""))
+    disjoint_available = not has_fault or all(len(groups) >= 2 for groups in combo_groups.values())
     band = spec.band_limit_hz
     manual_groups = []
     for group_id, label in MANUAL_GROUPS:
@@ -449,7 +456,9 @@ def plan_schema(snapshot: DatasetSnapshot) -> dict[str, Any]:
                 _param_def("validation", "float", min=0, max=0.4, default=0.15),
                 _param_def("test", "float", min=0.1, max=0.9, default=0.15),
             ]},
-            {"id": "file_disjoint", "label": "整份来源文件隔离", "available": True, "params": [
+            {"id": "file_disjoint", "label": "整份来源文件隔离", "available": disjoint_available,
+             "reason": None if disjoint_available else "该数据集每个故障标签组合只有一个来源文件；隔离后训练集缺少该组合，请改用文件内时间切分，或补充重复录制文件",
+             "params": [
                 _param_def("validation", "float", min=0.1, max=0.4, default=0.2),
                 _param_def("test", "float", min=0.1, max=0.4, default=0.2),
             ]},

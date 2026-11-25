@@ -47,6 +47,7 @@ export type SplitDef = {
   id: string;
   label: string;
   available: boolean;
+  reason?: string | null;
   params: ParamDef[];
 };
 

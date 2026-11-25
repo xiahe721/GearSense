@@ -16,8 +16,14 @@ export function SplitStep({
   const split = plan.split;
   const ratios = split.ratios;
   const total = ratios.train + ratios.gap + ratios.validation + ratios.test;
+  const selected = schema.splits.find((item) => item.id === split.strategy);
+  const disjoint = schema.splits.find((item) => item.id === "file_disjoint");
   return (
     <div className="form">
+      {plan.task.type === "multilabel" && disjoint?.available === false && (
+        <Notice tone="info">{disjoint.reason}</Notice>
+      )}
+      {selected?.reason && <Notice tone="info">{selected.reason}</Notice>}
       <MduiSelect
         label="切分策略"
         variant="outlined"

@@ -75,6 +75,15 @@ export function WorkflowPage({
     pageRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
   }, [draft.step]);
 
+  useEffect(() => {
+    const plan = draft.plan;
+    if (!plan || plan.task.type !== "multilabel" || plan.split.strategy !== "file_disjoint") return;
+    const disjoint = schema.data?.splits.find((item) => item.id === "file_disjoint");
+    if (disjoint?.available === false) {
+      draft.update((draft) => { draft.split.strategy = "file_temporal"; });
+    }
+  }, [draft, schema.data]);
+
   function renderStep() {
     if (!schema.data || !draft.plan) return null;
     switch (draft.step) {
