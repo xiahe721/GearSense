@@ -11,6 +11,7 @@ export type ParamType =
 
 export type ParamDef = {
   id: string;
+  label?: string;
   type: ParamType;
   default?: unknown;
   options?: unknown[];
@@ -82,6 +83,7 @@ export type PlanSchema = {
     files: string[];
     first_file: string | null;
     metadata_facets: Record<string, string[]>;
+    metadata_labels?: Record<string, string>;
   };
   tasks: Array<{ id: "single" | "multilabel"; label: string; available: boolean; reason: string | null }>;
   representations: Array<{

@@ -5,6 +5,7 @@ import { ParamField } from "../controls/ParamField";
 import { MduiSegmented } from "../controls/MduiSegmented";
 import { MduiSwitch } from "../controls/MduiSwitch";
 import { Notice } from "../../../components/Notice";
+import { MduiSelect } from "../../../components/MduiSelect";
 
 function allowedModels(plan: Plan): string[] {
   if (plan.representation.kind === "scalogram") return ["cnn_wavelet"];
@@ -29,11 +30,12 @@ export function ModelStep({
   const [spaceText, setSpaceText] = useState(JSON.stringify(plan.model.search.space ?? {}, null, 2));
   return (
     <div className="form">
-      <label className="native-field"><span>模型</span></label>
-      <select
+      <MduiSelect
+        label="模型"
+        variant="outlined"
         value={plan.model.model_id}
         onChange={(event) => {
-          const next = event.target.value;
+          const next = (event.target as HTMLInputElement).value;
           const def = schema.models.find((item) => item.id === next);
           update((draft) => {
             draft.model.model_id = next;
@@ -44,11 +46,11 @@ export function ModelStep({
         }}
       >
         {modelDefs.map((item) => (
-          <option key={item.id} value={item.id}>{item.label}</option>
+          <mdui-menu-item key={item.id} value={item.id}>{item.label}</mdui-menu-item>
         ))}
-      </select>
+      </MduiSelect>
 
-      <div className="param-row">
+      <div className="param-row auto">
         {(model?.params ?? []).map((param) => (
           <ParamField
             key={param.id}

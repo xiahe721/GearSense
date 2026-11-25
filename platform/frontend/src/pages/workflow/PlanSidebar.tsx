@@ -46,9 +46,12 @@ export function PlanSidebar({
       <mdui-card variant="filled">
         <div className="plan-sidebar-head"><b>实时摘要</b><small>{schema.dataset.name}</small></div>
         <mdui-list>
-          <mdui-list-item nonclickable description="数据集">{schema.dataset.name}</mdui-list-item>
           <mdui-list-item nonclickable description="路线">
-            {plan.representation.kind === "scalogram" ? "小波 CWT + CNN" : "手工特征"}
+            {plan.representation.kind === "scalogram"
+              ? "小波 CWT + CNN"
+              : schema.representations
+                  .find((item) => item.id === "features")
+                  ?.families?.find((item) => item.id === plan.representation.features?.family)?.label ?? "手工特征"}
           </mdui-list-item>
           <mdui-list-item nonclickable description="维度 / 窗口">
             {preview ? `${preview.resolution.dimension} 维 · ${preview.resolution.window} 点` : "计算中…"}
@@ -57,7 +60,9 @@ export function PlanSidebar({
             {counts ? `${counts.train} / ${counts.validation} / ${counts.test}` : "—"}
           </mdui-list-item>
           <mdui-list-item nonclickable description="模型">
-            {plan.representation.kind === "scalogram" ? "CNN" : plan.model.model_id}
+            {plan.representation.kind === "scalogram"
+              ? "CNN"
+              : schema.models.find((model) => model.id === plan.model.model_id)?.label ?? plan.model.model_id}
           </mdui-list-item>
           <mdui-list-item nonclickable description="预计拟合">
             {preview ? `${preview.estimate.fit_seconds} 秒 · ${preview.estimate.search_fits} 次` : "—"}

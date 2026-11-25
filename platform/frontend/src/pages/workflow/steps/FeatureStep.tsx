@@ -6,6 +6,7 @@ import { ParamField } from "../controls/ParamField";
 import { CodeField } from "../controls/CodeField";
 import { Notice } from "../../../components/Notice";
 import { request } from "../../../api/client";
+import { channelRoleLabel } from "../../../app/formatters";
 
 export function FeatureStep({
   schema,
@@ -97,10 +98,16 @@ export function FeatureStep({
         </>
       ) : (
         <>
-          <div className="channel-matrix">
-            <div className="channel-matrix-head">组 / 通道</div>
+          <div
+            className="channel-matrix"
+            style={{ gridTemplateColumns: `minmax(150px, 1.5fr) repeat(${schema.dataset.channels.length}, minmax(96px, 1fr))` }}
+          >
+            <div className="channel-matrix-head">特征组</div>
             {schema.dataset.channels.map((channel) => (
-              <div className="channel-matrix-head" key={channel.index}>{channel.name}<small>{channel.role}</small></div>
+              <div className="channel-matrix-head" key={channel.index}>
+                {channel.name}
+                <small>{channelRoleLabel(channel.role)}</small>
+              </div>
             ))}
             {(familyDef?.groups ?? []).map((group, groupIndex) => {
               const configured = features.groups.find((item) => item.id === group.id) ?? {
@@ -148,12 +155,16 @@ export function FeatureStep({
               );
             })}
           </div>
-          {(familyDef?.groups ?? []).map((group) => {
-            const item = features.groups.find((entry) => entry.id === group.id);
-            if (!item) return null;
-            return (
-              <mdui-collapse key={group.id}>
-                <mdui-collapse-item header={`${group.label} 参数与特征`}>
+          <div className="feature-groups">
+            {(familyDef?.groups ?? []).map((group) => {
+              const item = features.groups.find((entry) => entry.id === group.id);
+              if (!item) return null;
+              return (
+                <mdui-card variant="outlined" className="feature-group-card" key={group.id}>
+                  <div className="feature-group-head">
+                    <b>{group.label}</b>
+                    <small>{group.features.length} 项特征</small>
+                  </div>
                   <div className="check-grid">
                     {group.features.map((feature) => (
                       <mdui-checkbox
@@ -182,10 +193,10 @@ export function FeatureStep({
                       })}
                     />
                   ))}
-                </mdui-collapse-item>
-              </mdui-collapse>
-            );
-          })}
+                </mdui-card>
+              );
+            })}
+          </div>
         </>
       )}
     </div>

@@ -575,6 +575,7 @@ def _segment_page_indexed(db: Session, version_id: str, limit: int, offset: int)
     return {
         "rows": [
             {
+                "id": f"{row.file}:{row.start}",
                 "file": row.file,
                 "class": row.cls,
                 "label": row.cls_cn,
@@ -680,7 +681,7 @@ def segment_page(
     normalized = [normalize(raw) for raw in split_rows_data]
     class_values = sorted({str(row["class"]) for row in normalized})
     group_values = sorted({str(row["group"]) for row in normalized if row["group"]})
-    splits = ["train", "gap", "test"]
+    splits = ["train", "gap", "validation", "test"]
     filtered = [row for row in normalized if (
         (not classes or str(row["class"]) in classes)
         and (not groups or str(row["group"]) in groups)

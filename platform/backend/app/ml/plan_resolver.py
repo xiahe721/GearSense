@@ -324,8 +324,34 @@ def resolve_plan(
     )
 
 
+PARAM_LABELS = {
+    "mode": "模式", "seconds": "裁剪秒数", "max_seconds": "最大裁剪秒数",
+    "settle_seconds": "稳定时长", "tolerance": "容差倍数",
+    "method": "方法", "order": "阶数", "window_seconds": "窗口秒数",
+    "low_hz": "下限 Hz", "high_hz": "上限 Hz", "base_hz": "基频",
+    "harmonics": "谐波数", "quality": "品质因数", "target_hz": "目标采样率",
+    "value": "阈值", "scope": "作用域",
+    "train": "训练比例", "gap": "空隙比例", "validation": "验证比例", "test": "测试比例",
+    "wavelet": "小波", "n_scales": "尺度数", "f_lo_hz": "最低频率", "f_hi_hz": "最高频率",
+    "t_bins": "时间格点数", "bands": "频带边界", "band_hz": "包络频带",
+    "n_estimators": "树数量", "max_depth": "最大深度", "max_features": "特征采样",
+    "class_weight": "类别权重", "min_samples_leaf": "叶节点最小样本",
+    "C": "正则强度 C", "gamma": "核系数 gamma", "kernel": "核函数",
+    "n_neighbors": "邻居数", "weights": "距离权重", "max_iter": "最大迭代",
+    "solver": "优化器", "learning_rate": "学习率", "max_leaf_nodes": "最大叶节点",
+    "l2_regularization": "L2 正则", "depth": "网络深度", "base_channels": "基础通道",
+    "dropout": "Dropout", "epochs": "训练轮数", "batch_size": "批大小",
+    "scheduler": "学习率调度", "early_stop": "早停", "patience": "早停耐心",
+    "tune_thresholds": "逐标签阈值",
+}
+METADATA_LABELS = {
+    "condition": "工况", "load_nm": "负载 (N·m)", "speed_rpm": "转速 (rpm)",
+    "severity": "严重度", "subset": "子集", "cond": "条件",
+}
+
+
 def _param_def(id: str, type: str, **extra) -> dict[str, Any]:
-    return {"id": id, "type": type, **extra}
+    return {"id": id, "type": type, "label": PARAM_LABELS.get(id, id), **extra}
 
 
 def plan_schema(snapshot: DatasetSnapshot) -> dict[str, Any]:
@@ -373,6 +399,7 @@ def plan_schema(snapshot: DatasetSnapshot) -> dict[str, Any]:
             "files": sorted({str(row.get("file") or "") for row in rows if row.get("file")})[:200],
             "first_file": sorted({str(row.get("file") or "") for row in rows if row.get("file")})[0] if rows else None,
             "metadata_facets": _metadata_facets(rows),
+            "metadata_labels": {key: METADATA_LABELS.get(key, key) for key in _metadata_facets(rows)},
         },
         "tasks": [
             {"id": "single", "label": "单标签分类", "available": True, "reason": None},

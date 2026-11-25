@@ -1,5 +1,6 @@
 import type { Plan, PlanSchema } from "../planTypes";
 import { ParamField } from "../controls/ParamField";
+import { channelRoleLabel } from "../../../app/formatters";
 import { Notice } from "../../../components/Notice";
 
 export function ScalogramStep({
@@ -32,21 +33,23 @@ export function ScalogramStep({
               target.channels = [...next];
             })}
           >
-            {channel.name}{channel.role !== "signal" ? ` · ${channel.role}` : ""}
+            {channel.name}{channel.role !== "signal" ? ` · ${channelRoleLabel(channel.role)}` : ""}
           </mdui-checkbox>
         ))}
       </div>
-      {(schema.representations.find((item) => item.id === "scalogram")?.params ?? []).map((param) => (
-        <ParamField
-          key={param.id}
-          param={param}
-          value={(scalogram as unknown as Record<string, unknown>)[param.id]}
-          onChange={(value) => update((draft) => {
-            const target = draft.representation.scalogram as unknown as Record<string, unknown> | undefined;
-            if (target) target[param.id] = value;
-          })}
-        />
-      ))}
+      <div className="scalogram-params">
+        {(schema.representations.find((item) => item.id === "scalogram")?.params ?? []).map((param) => (
+          <ParamField
+            key={param.id}
+            param={param}
+            value={(scalogram as unknown as Record<string, unknown>)[param.id]}
+            onChange={(value) => update((draft) => {
+              const target = draft.representation.scalogram as unknown as Record<string, unknown> | undefined;
+              if (target) target[param.id] = value;
+            })}
+          />
+        ))}
+      </div>
       <div className="dataset-summary">
         <span>尺度数 {scalogram.n_scales} · 时间分箱 {scalogram.t_bins} · 频率 {scalogram.f_lo_hz}–{scalogram.f_hi_hz ?? schema.dataset.band_limit_hz} Hz</span>
         <span>输入形状：{scalogram.channels.length} 通道 × {scalogram.n_scales} 尺度 × {scalogram.t_bins} 时间</span>

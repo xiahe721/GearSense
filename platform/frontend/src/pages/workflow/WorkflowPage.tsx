@@ -1,4 +1,4 @@
-import { createElement, useEffect, useState } from "react";
+import { createElement, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { request } from "../../api/client";
@@ -63,12 +63,17 @@ export function WorkflowPage({
   const preview = usePlanPreview(draft.plan, dataset);
   const [message, setMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const pageRef = useRef<HTMLElement | null>(null);
   const steps = schema.data && draft.plan ? stepsFor(schema.data, draft.plan) : [];
 
   useEffect(() => {
     if (!steps.length) return;
     if (!steps.some((step) => step.id === draft.step)) draft.setStep(steps[0].id);
   }, [steps, draft]);
+
+  useEffect(() => {
+    pageRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [draft.step]);
 
   function renderStep() {
     if (!schema.data || !draft.plan) return null;
@@ -104,7 +109,7 @@ export function WorkflowPage({
   }
 
   return (
-    <section className="page workflow-page">
+    <section className="page workflow-page" ref={pageRef}>
       <div className="heading">
         <div>
           <h2>配置一次训练</h2>

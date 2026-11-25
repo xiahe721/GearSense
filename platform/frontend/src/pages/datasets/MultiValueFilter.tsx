@@ -3,16 +3,18 @@ function MultiValueFilter({
   options,
   values,
   onChange,
+  showLabel = true,
 }: {
   label: string;
   options: string[];
   values: string[];
   onChange: (values: string[]) => void;
+  showLabel?: boolean;
 }) {
   return (
     <details className="eda-multi-filter">
       <summary>
-        <span>{label}</span>
+        {showLabel && <span>{label}</span>}
         <small>{values.length ? `已选 ${values.length}` : "全部"}</small>
       </summary>
       <div className="eda-multi-options" role="group" aria-label={label}>

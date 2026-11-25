@@ -1,4 +1,5 @@
 import type { User } from "../../api/client";
+import { dateTimeLabel, roleLabel } from "../../app/formatters";
 import { Notice } from "../../components/Notice";
 import { Panel } from "../../components/Panel";
 
@@ -12,25 +13,23 @@ function ProfilePage({ user }: { user: User }) {
         </div>
       </div>
       <Panel title="当前账户">
-        <div className="metadata-grid">
+        <div className="metadata-grid profile-grid">
           <div>
             <b>用户名</b>
             <span>{user.username}</span>
           </div>
           <div>
             <b>角色</b>
-            <span>{user.role}</span>
+            <span>{roleLabel(user.role)}</span>
           </div>
           <div>
             <b>状态</b>
-            <span>{user.is_active ? "active" : "disabled"}</span>
+            <span>{user.is_active ? "启用中" : "已停用"}</span>
           </div>
           <div>
             <b>账户创建</b>
             <span>
-              {user.created_at
-                ? new Date(user.created_at).toLocaleString()
-                : "—"}
+              {dateTimeLabel(user.created_at)}
             </span>
           </div>
         </div>

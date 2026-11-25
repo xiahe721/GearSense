@@ -19,21 +19,29 @@ export function DataStep({
         <span>采样率 {schema.dataset.sample_rate_hz} Hz · 分析带宽 {schema.dataset.band_limit_hz} Hz</span>
       </div>
       <div className="eda-filters">
-        <MultiValueFilter
-          label="类别"
-          options={schema.dataset.classes.map((item) => item.id)}
-          values={scope.class_filter}
-          onChange={(values) => update((draft) => { draft.dataset_scope.class_filter = values; })}
-        />
-        <MultiValueFilter
-          label="工作条件 / 分组"
-          options={schema.dataset.groups}
-          values={scope.group_filter}
-          onChange={(values) => update((draft) => { draft.dataset_scope.group_filter = values; })}
-        />
+        <div className="plan-filter">
+          <span>类别</span>
+          <MultiValueFilter
+            label="类别"
+            showLabel={false}
+            options={schema.dataset.classes.map((item) => item.id)}
+            values={scope.class_filter}
+            onChange={(values) => update((draft) => { draft.dataset_scope.class_filter = values; })}
+          />
+        </div>
+        <div className="plan-filter">
+          <span>工作条件 / 分组</span>
+          <MultiValueFilter
+            label="工作条件 / 分组"
+            showLabel={false}
+            options={schema.dataset.groups}
+            values={scope.group_filter}
+            onChange={(values) => update((draft) => { draft.dataset_scope.group_filter = values; })}
+          />
+        </div>
         {Object.entries(schema.dataset.metadata_facets).map(([key, values]) => (
-          <label key={key}>
-            {key}
+          <label className="plan-filter" key={key}>
+            <span>{schema.dataset.metadata_labels?.[key] ?? key}</span>
             <select
               value={scope.metadata_filter[key] ?? ""}
               onChange={(event) =>

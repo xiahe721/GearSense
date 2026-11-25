@@ -1,6 +1,7 @@
 import { createElement, useState } from "react";
 import type { ParamDef } from "../planTypes";
 import { MduiRangeSlider } from "./MduiRangeSlider";
+import { optionLabel } from "../../../app/formatters";
 import { MduiSelect } from "../../../components/MduiSelect";
 import { MduiSegmented } from "./MduiSegmented";
 import { MduiSwitch } from "./MduiSwitch";
@@ -21,7 +22,8 @@ export function ParamField({
   onChange: (value: unknown) => void;
   labelPrefix?: string;
 }) {
-  const label = labelPrefix ? `${labelPrefix} · ${param.id}` : param.id;
+  const base = param.label ?? param.id;
+  const label = labelPrefix ? `${labelPrefix} · ${base}` : base;
   const [draft, setDraft] = useState("");
   if (param.type === "bool") {
     return (
@@ -46,7 +48,7 @@ export function ParamField({
       >
         {(param.options ?? []).map((option) => (
           <mdui-menu-item value={option == null ? "" : String(option)} key={String(option)}>
-            {option == null ? "默认" : String(option)}
+            {optionLabel(option)}
           </mdui-menu-item>
         ))}
       </MduiSelect>
@@ -135,7 +137,7 @@ export function ParamField({
         }}
       >
         {(param.options ?? []).map((option) => (
-          <mdui-menu-item value={String(option)} key={String(option)}>{String(option)}</mdui-menu-item>
+          <mdui-menu-item value={String(option)} key={String(option)}>{optionLabel(option)}</mdui-menu-item>
         ))}
       </MduiSelect>
     );
@@ -160,6 +162,7 @@ export function ParamField({
       label={label}
       type="number"
       variant="outlined"
+      placeholder={param.type === "int_or_null" ? "不限制" : undefined}
       value={value == null ? "" : String(value)}
       min={typeof param.min === "number" ? param.min : undefined}
       max={typeof param.max === "number" ? param.max : undefined}

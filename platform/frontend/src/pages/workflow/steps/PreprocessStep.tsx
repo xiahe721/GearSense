@@ -123,12 +123,11 @@ export function PreprocessStep({
             const def = schema.preprocessing_ops.find((item) => item.id === step.op);
             return (
               <mdui-card variant="outlined" className="preprocess-card" key={`${step.op}-${index}`}>
-                <div className="preprocess-head"><b>{index + 1}. {def?.label ?? step.op}</b></div>
-                <div className="preprocess-editor">
+                <div className="preprocess-head">
+                  <b>{index + 1}. {def?.label ?? step.op}</b>
                   <div className="inline-controls">
-                    <MduiSwitch checked={step.enabled} onCheckedChange={(checked) => update((draft) => { draft.preprocessing.steps[index].enabled = checked; })}>
-                      启用
-                    </MduiSwitch>
+                    <MduiSwitch checked={step.enabled} aria-label="启用该步骤" onCheckedChange={(checked) => update((draft) => { draft.preprocessing.steps[index].enabled = checked; })} />
+                    <span className="muted">启用</span>
                     <mdui-button-icon aria-label="上移" onClick={() => update((draft) => {
                       if (index > 0) [draft.preprocessing.steps[index - 1], draft.preprocessing.steps[index]] = [draft.preprocessing.steps[index], draft.preprocessing.steps[index - 1]];
                     })}><mdui-icon name="arrow_upward" /></mdui-button-icon>
@@ -137,6 +136,9 @@ export function PreprocessStep({
                     })}><mdui-icon name="arrow_downward" /></mdui-button-icon>
                     <mdui-button variant="text" onClick={() => update((draft) => { draft.preprocessing.steps.splice(index, 1); })}>删除</mdui-button>
                   </div>
+                </div>
+                <div className="preprocess-editor">
+                  <div className="preprocess-params">
                   <MduiSelect
                     label="作用通道"
                     variant="outlined"
@@ -156,6 +158,7 @@ export function PreprocessStep({
                     />
                   ))}
                   {step.custom && (
+                    <div className="preprocess-code">
                     <CodeField
                       value={step.custom.source}
                       placeholder="def transform(x, fs, meta):\n    return x - np.mean(x, axis=0)"
@@ -163,7 +166,9 @@ export function PreprocessStep({
                         if (draft.preprocessing.steps[index].custom) draft.preprocessing.steps[index].custom!.source = value;
                       })}
                     />
+                    </div>
                   )}
+                  </div>
                 </div>
               </mdui-card>
             );

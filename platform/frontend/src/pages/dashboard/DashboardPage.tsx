@@ -4,6 +4,8 @@ import { BarChart3, Database, Settings2 } from "lucide-react";
 import { request } from "../../api/client";
 import type { Dataset, Job } from "../../api/client";
 import type { Page } from "../../app/navigation";
+import { jobStatusLabel } from "../../app/formatters";
+import { Notice } from "../../components/Notice";
 import { Panel } from "../../components/Panel";
 import { Stat } from "../../components/Stat";
 
@@ -51,7 +53,7 @@ function DashboardPage({
       <div className="grid">
         <Panel title="最近任务">
           <div className="list">
-            {jobs.data?.slice(0, 5).map((job) => (
+            {jobs.data?.length ? jobs.data.slice(0, 5).map((job) => (
               <div className="row" key={job.id}>
                 <div>
                   <b>{job.config.name ?? job.id.slice(0, 8)}</b>
@@ -61,10 +63,10 @@ function DashboardPage({
                   </small>
                 </div>
                 <span className={`status ${job.status}`}>
-                  {job.status === "running" ? `${job.progress}%` : job.status}
+                  {job.status === "running" ? `${job.progress}%` : jobStatusLabel(job.status)}
                 </span>
               </div>
-            ))}
+            )) : <Notice>还没有训练任务。完成第一次训练后，评估和模型会出现在这里。</Notice>}
           </div>
         </Panel>
         <Panel title="使用路径">

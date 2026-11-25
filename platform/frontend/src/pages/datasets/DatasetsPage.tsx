@@ -2,6 +2,7 @@ import { createElement, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { request } from "../../api/client";
+import { datasetStatusLabel, sourceTypeLabel } from "../../app/formatters";
 import type { Dataset, User } from "../../api/client";
 import { Notice } from "../../components/Notice";
 import { Panel } from "../../components/Panel";
@@ -78,11 +79,13 @@ function DatasetsPage({
                 <div className="dataset-version-copy">
                   <b>{item.name}</b>
                   <small>
-                    {item.dataset_id} · {item.version} · {item.source_type}
+                    {item.dataset_id} · {item.version} · {sourceTypeLabel(item.source_type)}
                   </small>
                 </div>
                 <div className="row-actions">
-                  <span className="status completed">{item.status}</span>
+                  <span className={`status ${item.status === "validated" ? "completed" : item.status}`}>
+                    {datasetStatusLabel(item.status)}
+                  </span>
                   {(user.role === "admin" || item.owner_id === user.id) &&
                     user.role !== "viewer" && (
                       <RecordActions

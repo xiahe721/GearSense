@@ -3,6 +3,7 @@ import type { MutableRefObject } from "react";
 import { ChevronLeft } from "lucide-react";
 import type { Job, Model, RunInsights, User } from "../../api/client";
 import {
+  channelRoleLabel,
   featureFamilyLabel,
   jobStatusDescription,
   jobStatusLabel,
@@ -131,7 +132,7 @@ function JobDetail({
                 <span>
                   {isMultilabel
                     ? `复合故障多标签 · ${result?.labels?.length ?? 0} 个故障`
-                    : "单故障分类"}
+                    : "单标签分类"}
                 </span>
               </div>
               <div>
@@ -204,7 +205,7 @@ function JobDetail({
                         {(result.feature_spec.channel_details ?? [])
                           .map(
                             (channel: any) =>
-                              `${channel.name} (${channel.role})`,
+                              `${channel.name} (${channelRoleLabel(channel.role)})`,
                           )
                           .join("、") || "—"}
                       </span>
@@ -215,14 +216,14 @@ function JobDetail({
                   <b>训练 / 验证 / 测试</b>
                   <span>
                     {metrics?.n_train ?? "—"} /{" "}
-                    {isMultilabel ? (metrics?.n_validation ?? "—") : "—"} /{" "}
+                    {metrics?.n_validation ?? "—"} /{" "}
                     {metrics?.n_test ?? "—"}
                   </span>
                 </div>
                 <div>
                   <b>最优参数</b>
                   <span>
-                    {result.best_params
+                    {result.best_params && Object.keys(result.best_params).length
                       ? JSON.stringify(result.best_params)
                       : "—"}
                   </span>
@@ -270,10 +271,10 @@ function JobDetail({
               ) : (
                 <>
                   <div className="metric-grid">
-                    <Metric label="Accuracy" value={metrics.accuracy} />
+                    <Metric label="准确率" value={metrics.accuracy} />
                     <Metric label="Macro F1" value={metrics.macro_f1} />
-                    <Metric label="Weighted F1" value={metrics.weighted_f1} />
-                    <Metric label="CV Macro F1" value={metrics.cv_macro_f1} />
+                    <Metric label="加权 F1" value={metrics.weighted_f1} />
+                    <Metric label="交叉验证 Macro F1" value={metrics.cv_macro_f1} />
                   </div>
                   <div
                     className={`grid ${
