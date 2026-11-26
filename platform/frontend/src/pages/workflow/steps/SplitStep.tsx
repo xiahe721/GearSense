@@ -56,12 +56,18 @@ export function SplitStep({
         ))}
       </div>
       {Math.abs(total - 1) > 1e-6 && <Notice tone="error">四个比例之和必须为 1，当前为 {total.toFixed(3)}</Notice>}
-      <div className="param-row three">
+      <div className={`param-row ${plan.representation.kind === "scalogram" ? "" : "three"}`}>
         <mdui-text-field label="空隙窗口数（覆盖比例）" type="number" variant="outlined" value={String(split.gap_windows)} onInput={(event) => update((draft) => { draft.split.gap_windows = Number((event.target as HTMLInputElement).value); })} />
-        <mdui-text-field label="交叉验证折数" type="number" variant="outlined" value={String(split.cv_folds)} onInput={(event) => update((draft) => { draft.split.cv_folds = Number((event.target as HTMLInputElement).value); })} />
+        {plan.representation.kind !== "scalogram" && (
+          <mdui-text-field label="交叉验证折数" type="number" variant="outlined" value={String(split.cv_folds)} onInput={(event) => update((draft) => { draft.split.cv_folds = Number((event.target as HTMLInputElement).value); })} />
+        )}
         <mdui-text-field label="随机种子" type="number" variant="outlined" value={String(split.seed)} onInput={(event) => update((draft) => { draft.split.seed = Number((event.target as HTMLInputElement).value); })} />
       </div>
-      <Notice tone="info">切分以来源文件/分组为单位：同一个文件不会同时出现在训练和测试中。混标签文件也不会被拆到两个 split。</Notice>
+      {plan.representation.kind === "scalogram" ? (
+        <Notice tone="info">CNN 尺度图路线不做交叉验证；验证集只用于早停和最佳轮次选择。</Notice>
+      ) : (
+        <Notice tone="info">切分以来源文件/分组为单位：同一个文件不会同时出现在训练和测试中。混标签文件也不会被拆到两个 split。</Notice>
+      )}
       {preview && (
         <div className="table-scroll">
           <table>

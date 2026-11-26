@@ -55,6 +55,7 @@ export function RouteStep({
         draft.model.model_id = "cnn_wavelet";
         draft.model.params = modelDefaults(schema.models.find((item) => item.id === "cnn_wavelet"));
         draft.split.strategy = "file_temporal";
+        draft.split.cv_folds = 0;
       } else {
         draft.representation.features = {
           family: "manual",

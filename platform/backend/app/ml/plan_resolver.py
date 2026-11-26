@@ -304,6 +304,8 @@ def resolve_plan(
         blockers.append(_blocker("TOO_FEW_CLASSES", "训练至少需要两个类别", step="data"))
     if counts["train"] > MAX_WINDOWS:
         blockers.append(_blocker("TOO_MANY_WINDOWS", f"训练窗口 {counts['train']} 超过上限 {MAX_WINDOWS}", step="data"))
+    if scalogram is not None and plan.split.cv_folds > 0:
+        warnings.append(_warning("SCALOGRAM_NO_CV", "CNN 尺度图路线不执行交叉验证；验证集只用于早停，交叉验证折数会被忽略", step="split"))
     if plan.task.type == "multilabel":
         combined = [row for row in split.rows if str(row.get("cls")) not in {"正常", "normal", "health"}]
         if not combined:
