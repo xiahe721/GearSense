@@ -37,23 +37,23 @@ The workflow and job APIs persist the configuration and job record before dispat
 
 The API and worker must use the same database, Redis queue, data root, and object-storage settings. Production must run at least one worker; scaling API containers does not execute queued work by itself.
 
-ML code is shared under `app/ml/`, including feature extraction, preprocessing, split logic, classical model training, and CNN/wavelet paths. When changing an evaluation or feature contract, preserve the configuration and result metadata needed to reproduce and interpret a run.
+ML code is shared under `app/ml/`, including feature extraction, the ordered preprocessing chain, one file-aware split engine (`splits.py`), the plan resolver, classical/multilabel training, configurable scalograms, and windowed inference. `job.config` stores a compact `DatasetSnapshot` and the `PlanV2`, never the full manifest. `GET /jobs` returns summaries; `GET /jobs/{id}` returns the full record. When changing an evaluation or feature contract, preserve the configuration and result metadata needed to reproduce and interpret a run.
 
 ### Dataset spec and feature registry
 
-`app/ml/dataset_spec.py` describes one dataset version as a `DatasetSpec`: sampling rate, window, analysis bandwidth, and channels with explicit roles (`vibration`, `speed`, `torque`, `current`, `temperature`, `signal`). A6 remains an explicit preset (`A6_SPEC`); other datasets are described by their own manifest, so a new dataset does not inherit A6 channel indices, bands, or sample rate. Frequency and envelope features are computed for every channel except process quantities (`speed`, `torque`, `current`, `temperature`).
+`app/ml/dataset_spec.py` describes one dataset version as a `DatasetSpec`: sampling rate, window, analysis bandwidth, and channels with explicit roles (`vibration`, `speed`, `torque`, `current`, `temperature`, `signal`). There is no A6 layout detection or format override: every dataset is described by its own manifest, so a new dataset does not inherit A6 channel indices, bands, or sample rate. Frequency and envelope features are computed for every channel except process quantities (`speed`, `torque`, `current`, `temperature`).
 
-`GET /api/v1/datasets/{version_id}/capabilities` aggregates everything a dataset supports — task types, training routes, models, feature modes, preprocessing, split strategies — each with availability, a reason when unavailable, and per-task defaults. Rules that only training can check (a class missing from the training split) are reported as `requirements` rather than guessed here; `app/services/jobs.py` still rejects them before queueing.
+`GET /api/v1/datasets/{version_id}/plan-schema` aggregates everything the wizard can render — task types, representation families, per-group parameters, preprocessing ops, models, splits, limits, and per-dataset defaults. `plan-preview` resolves a draft through the same code path as submission, so a preview cannot disagree with training. The old `capabilities` endpoint remains for assistant/legacy callers but the wizard uses `plan-schema`.
 
 `GET /api/v1/datasets/{version_id}/insights` returns the dataset card and its rule-based quality checks; `GET /api/v1/jobs/{job_id}/insights` returns a run card with per-class recall, the most frequent confusions, diagnostics, and a delta against the previous completed run on the same data. Both live in `app/insights/` and use no model: the numbers the pages show are the numbers an assistant would quote.
 
-`app/ml/feature_registry.py` resolves a feature request against that spec. `POST /jobs` applies the same resolution before queueing and returns `422` for an unsupported mode, group, or channel instead of silently falling back. Registered modes are `compact` (the A6 experiment set, 17 dimensions, A6 layout only), `rich` (13 time, 9 frequency, and 5 envelope features per analysed channel), and `compound` (MCC5 v2: 12 time/dimensionless, 20 power-spectrum, and 20 envelope-spectrum features per channel). `GET /api/v1/datasets/{version_id}/feature-options` returns the modes, their actual dimensions, and channel roles for one dataset.
+`app/ml/feature_registry.py` resolves a feature request against that spec. `POST /jobs` resolves the same `PlanV2` through `app/ml/plan_resolver.py` before queueing and returns `422` for an unsupported mode, group, or channel instead of silently falling back. New training offers `manual` (selectable time/frequency/envelope features, custom band edges, envelope band) and `compound` (MCC5 v2: 52 features per channel; existing training design). `compact` is retained only as a legacy read path for old artifacts and is never offered for new training. `GET /api/v1/datasets/{version_id}/plan-schema` returns the dataset-specific controls, dimensions, defaults, and unavailable reasons.
 
 The worker stores the resolved `feature_spec` (family, groups, channels, sample rate, band limit, channel details, feature count, and the full feature-name list) plus the preprocessing choice in both the job result and the model artifact. Prediction rebuilds features from the artifact's spec only and reports the mode that actually ran. Artifacts written before `feature_spec` existed are rejected with a clear error and must be retrained.
 
 ### Compound fault route
 
-Setting `task_type = "multilabel"` on a job switches the route selected by `app/ml/trainers/route_for`: one module per route (`single_label`, `multilabel`, `cnn`). `app/ml/multilabel.py` owns label parsing, the file-aware train/validation/test split, one binary classifier per fault, validation-only threshold tuning, and multi-label metrics. The compound feature family is registered as `compound` in the feature registry. `app/api/v1/predictions.py` cuts input into non-overlapping windows, averages per-fault scores, and reports the window detection ratio. The single-label route and its artifact format are unchanged; old models remain valid.
+Setting `task_type = "multilabel"` on a job switches the route selected by `app/ml/trainers/route_for`: one module per route (`single_label`, `multilabel`, `cnn`). `app/ml/multilabel.py` owns label parsing, the file-aware train/validation/test split, one binary classifier per fault, validation-only threshold tuning, and multi-label metrics. The compound feature family is registered as `compound` in the feature registry. `app/api/v1/predictions.py` cuts input into non-overlapping windows for every route, applies the artifact's preprocessing chain, averages per-fault scores, and reports the window detection ratio. Single-label feature models and CNN models use the same window geometry; old artifacts remain readable through the legacy feature-spec path.
 
 ## Assistant
 
@@ -64,9 +64,11 @@ agent, six read-only tools, and one event stream.
   pages use, so the assistant cannot report a number the UI would not show.
   They return `{"ok": true, "data": ...}` or `{"ok": false, "error": {code,
   message}}`; a failed tool is data the model can react to, not a crash.
-- `suggest_training_plan` computes a `TrainingPlan` proposal from
-  `capabilities`; it never creates a job. Creating one stays a user action on
-  the existing endpoint.
+- `plan_schema` / `preview_plan` expose the same dataset controls and resolver
+  the wizard uses; `validate_custom_code` / `propose_custom_code` static-check
+  and sandbox-test a snippet without writing anything; `suggest_training_plan`
+  computes a `PlanV2` proposal from the schema. None of them creates a job.
+  Creating one stays a user action on the job endpoint.
 - `POST /api/v1/assistant/messages` streams `start`, `tool_call`,
   `tool_result`, `text`, `done` (and `error`) events. `GET
   /api/v1/assistant/status` tells the UI whether a model is configured.
@@ -118,6 +120,7 @@ This is still a spike: no sessions, no stored proposals, and no writes.
 | `A6_DATABASE_URL` | SQLAlchemy database URL. | SQLite database under the data root. |
 | `A6_REDIS_URL` | Redis connection used by RQ. | Local Redis on the default port. |
 | `A6_ALLOWED_IMPORT_ROOTS` | Comma-separated mounted-import allowlist. | The configured data root. |
+| `A6_CUSTOM_CODE_ENABLED` | Allow sandboxed custom preprocessing/feature snippets. | On outside production, off in production unless explicitly enabled. |
 | `A6_SECRET_KEY` | Signs bearer tokens. | Development-only key; replace before deployment. |
 | `A6_BOOTSTRAP_ADMIN_USERNAME` | Username created during first bootstrap. | `admin`. |
 | `A6_BOOTSTRAP_ADMIN_PASSWORD` | Password used only when bootstrap creates the account. | `change-me`. |

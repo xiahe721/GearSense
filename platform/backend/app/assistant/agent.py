@@ -170,6 +170,50 @@ def build_agent(config: AssistantConfig) -> Agent[AssistantDeps, str]:
         """为数据集生成一份训练方案（只提议，不创建任务）。"""
         return await _call(ctx, "suggest_training_plan", {"version_id": version_id, "task_type": task_type})
 
+    @agent.tool
+    async def plan_schema(ctx: RunContext[AssistantDeps], version_id: str) -> dict:
+        """读取当前数据集的 plan-schema：可用任务、表征、参数、模型与限制。"""
+        return await _call(ctx, "plan_schema", {"version_id": version_id})
+
+    @agent.tool
+    async def preview_plan(ctx: RunContext[AssistantDeps], version_id: str, plan: dict) -> dict:
+        """解析并预览一个草案；返回维度、样本数、告警与阻塞。不会提交。"""
+        return await _call(ctx, "preview_plan", {"version_id": version_id, "plan": plan})
+
+    @agent.tool
+    async def validate_custom_code(
+        ctx: RunContext[AssistantDeps], kind: str, source: str, output_names: list[str] | None = None
+    ) -> dict:
+        """静态校验并试跑一小段自定义特征/变换代码。"""
+        return await _call(ctx, "validate_custom_code", {"kind": kind, "source": source, "output_names": output_names})
+
+    @agent.tool
+    async def propose_plan_patch(
+        ctx: RunContext[AssistantDeps],
+        version_id: str,
+        plan: dict,
+        patch: list[dict],
+        notes: list[str] | None = None,
+    ) -> dict:
+        """按点路径修改草案并校验；只提案，不提交。"""
+        return await _call(ctx, "propose_plan_patch", {"version_id": version_id, "plan": plan, "patch": patch, "notes": notes})
+
+    @agent.tool
+    async def propose_custom_code(
+        ctx: RunContext[AssistantDeps],
+        kind: str,
+        target: str,
+        source: str,
+        output_names: list[str] | None = None,
+        notes: list[str] | None = None,
+    ) -> dict:
+        """提交自定义代码提案；应用与提交仍由用户完成。"""
+        return await _call(
+            ctx,
+            "propose_custom_code",
+            {"kind": kind, "target": target, "source": source, "output_names": output_names, "notes": notes},
+        )
+
     return agent
 
 

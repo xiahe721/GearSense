@@ -67,33 +67,10 @@ def dataset_for_config(config: dict[str, Any]):
 
 
 def split_rows(rows, strategy: str = "file_temporal", seed: int = 0):
-    grouped: dict[str, list] = {}
-    for row in rows:
-        grouped.setdefault(row.get("group_id") or row["file"], []).append(row)
-    if strategy == "random_grouped":
-        files = sorted(grouped)
-        if len(files) < 2:
-            raise ValueError("按文件分组随机切分至少需要两个信号文件")
-        random.Random(seed).shuffle(files)
-        test_count = max(1, round(len(files) * 0.3))
-        test_files = set(files[:test_count])
-        output = []
-        for filename, values in grouped.items():
-            split = "test" if filename in test_files else "train"
-            for pos, row in enumerate(sorted(values, key=lambda item: int(item["start"]))):
-                output.append({**row, "split": split, "cv_fold": pos % 5 if split == "train" else -1})
-        return output
-    if strategy != "file_temporal":
-        raise ValueError(f"不支持的切分策略: {strategy}")
-    output = []
-    for filename, values in sorted(grouped.items()):
-        ordered = sorted(values, key=lambda item: int(item["start"]))
-        train = int(len(ordered) * 0.6)
-        gap = max(int(len(ordered) * 0.1), 2)
-        for pos, row in enumerate(ordered):
-            split = "train" if pos < train else "gap" if pos < train + gap else "test"
-            output.append({**row, "split": split, "cv_fold": min(int(pos * 5 / max(train, 1)), 4) if split == "train" else -1})
-    return output
+    """Compatibility wrapper around the one split engine."""
+    from app.ml.splits import split_rows as _split_rows
+
+    return _split_rows(rows, strategy, seed)
 
 
 def signal_path(root: Path, filename: str) -> Path:

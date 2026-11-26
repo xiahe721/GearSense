@@ -17,8 +17,8 @@ from fastapi import HTTPException
 from app.services.imports import package_root, segment_preview
 from app.services.jobs import validate_feature_request
 from app.datasets.adapters import build_normalized_dataset
+from app.datasets.legacy_a6 import A6_SPEC
 from app.ml.dataset_spec import (
-    A6_SPEC,
     ChannelRole,
     ChannelSpec,
     DatasetSpec,
@@ -138,14 +138,10 @@ class FeatureSpecTests(unittest.TestCase):
             [channel.index for channel in spec.analysis_channels], [2, 3, 4, 5, 6, 7]
         )
 
-    def test_compact_requires_a6_layout(self) -> None:
+    def test_compact_is_not_offered_for_new_training(self) -> None:
         spec = make_spec(8)
-        with self.assertRaises(FeatureSelectionError) as context:
-            resolve_selection("compact", spec)
-        self.assertIn("A6", str(context.exception))
         options = {option["id"]: option for option in feature_options(spec)}
-        self.assertFalse(options["compact"]["available"])
-        self.assertIn("A6", options["compact"]["reason"])
+        self.assertNotIn("compact", options)
         self.assertTrue(options["rich"]["available"])
         self.assertEqual(options["rich"]["dimension"], 216)
 
@@ -190,7 +186,7 @@ class FeatureSpecTests(unittest.TestCase):
         manifest = make_spec(8).to_metadata()
         config = {
             "dataset_version_id": "test-version",
-            "feature_mode": "compact",
+            "feature_mode": "removed-mode",
             "feature_groups": [],
             "channels": [],
             "model_id": "random_forest",

@@ -3,6 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { request } from "../../api/client";
 import type { Model, User } from "../../api/client";
+import { versionLabel } from "../../app/formatters";
+import { Notice } from "../../components/Notice";
 import { Panel } from "../../components/Panel";
 import { RecordActions } from "../../components/RecordActions";
 
@@ -25,11 +27,11 @@ function ModelsPage({ user }: { user: User }) {
       </div>
       <Panel title="已注册模型">
         <div className="list">
-          {data.data?.map((model) => (
+          {data.data?.length ? data.data.map((model) => (
             <div className="row" key={model.id}>
               <div>
                 <b>
-                  {model.name} v{model.version}
+                  {model.name} {versionLabel(model.version)}
                 </b>
                 <small>{model.metadata?.dataset ?? model.artifact_uri}</small>
               </div>
@@ -40,7 +42,7 @@ function ModelsPage({ user }: { user: User }) {
                     className={model.is_active ? "status completed" : "compact"}
                     onClick={() => activate(model.id)}
                   >
-                    {model.is_active ? "active" : "启用"}
+                    {model.is_active ? "启用中" : "启用"}
                   </mdui-button>
                   <mdui-button
                     variant="outlined"
@@ -87,7 +89,7 @@ function ModelsPage({ user }: { user: User }) {
                 </mdui-button>
               )}
             </div>
-          ))}
+          )) : <Notice>还没有注册模型。在任务详情中查看评估结果后即可注册。</Notice>}
         </div>
       </Panel>
     </section>

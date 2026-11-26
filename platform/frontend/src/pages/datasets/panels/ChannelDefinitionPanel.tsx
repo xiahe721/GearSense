@@ -1,3 +1,4 @@
+import { channelRoleLabel } from "../../../app/formatters";
 import { Notice } from "../../../components/Notice";
 import { Panel } from "../../../components/Panel";
 
@@ -20,7 +21,7 @@ export function ChannelDefinitionPanel({ channels }: { channels: any[] }) {
                 <tr key={channel.id ?? index}>
                   <td>{channel.name ?? `通道 ${index + 1}`}</td>
                   <td>{channel.source_column ?? "—"}</td>
-                  <td>{channel.role ?? "signal"}</td>
+                  <td>{channelRoleLabel(channel.role ?? "signal")}</td>
                   <td>{channel.unit || "—"}</td>
                 </tr>
               ))}

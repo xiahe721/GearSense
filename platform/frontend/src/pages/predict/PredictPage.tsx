@@ -3,10 +3,20 @@ import type { FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { request } from "../../api/client";
 import type { Model } from "../../api/client";
-import { featureFamilyLabel, percent } from "../../app/formatters";
+import { featureFamilyLabel, percent, versionLabel } from "../../app/formatters";
 import { MduiSelect } from "../../components/MduiSelect";
 import { Notice } from "../../components/Notice";
 import { Panel } from "../../components/Panel";
+
+function scoreValues(parsed: Record<string, any>) {
+  if (Array.isArray(parsed.scores)) return parsed.scores as number[];
+  const rows: number[][] = Array.isArray(parsed.window_scores) ? parsed.window_scores : [];
+  return (parsed.class_names ?? []).map((_: string, index: number) =>
+    rows.length
+      ? rows.reduce((sum, row) => sum + Number(row[index] ?? 0), 0) / rows.length
+      : 0,
+  );
+}
 
 function PredictPage() {
   const models = useQuery({
@@ -20,6 +30,7 @@ function PredictPage() {
   const selectedModel = models.data?.find((item) => item.id === model);
   const featureSpec = selectedModel?.metadata?.feature_spec;
   const isMultilabelModel = selectedModel?.metadata?.task_type === "multilabel";
+  const scores = parsed ? scoreValues(parsed) : [];
   async function submit(e: FormEvent) {
     e.preventDefault();
     try {
@@ -60,7 +71,7 @@ function PredictPage() {
               <mdui-menu-item value="">请选择</mdui-menu-item>
               {models.data?.map((item) => (
                 <mdui-menu-item value={item.id} key={item.id}>
-                  {item.name} v{item.version}
+                  {item.name} {versionLabel(item.version)}
                   {item.metadata?.task_type === "multilabel"
                     ? " · 复合故障"
                     : ""}
@@ -79,8 +90,10 @@ function PredictPage() {
                 </span>
                 <span>
                   预处理{" "}
-                  {selectedModel?.metadata?.config?.preprocessing ??
-                    "dataset_default"}
+                  {selectedModel?.metadata?.plan?.preprocessing?.steps
+                    ?.filter((step: any) => step.enabled)
+                    ?.map((step: any) => step.op)
+                    ?.join(" → ") || "无"}
                 </span>
                 {isMultilabelModel && (
                   <span>
@@ -202,8 +215,49 @@ function PredictPage() {
                 <pre className="result">{result}</pre>
               </details>
             </div>
+          ) : parsed ? (
+            <div className="prediction-result">
+              <div className="prediction-verdict">
+                <span>预测类别</span>
+                <strong>
+                  {parsed.class_names?.[parsed.prediction?.[0] ?? 0] ??
+                    parsed.prediction?.[0] ??
+                    "—"}
+                </strong>
+              </div>
+              <div className="dataset-summary">
+                <span>分析 {parsed.windows} 个窗口 · 使用 {parsed.rows_used?.toLocaleString?.() ?? "—"} 行 · 窗口 {parsed.window_length} 点</span>
+                <span>输入形状 {parsed.input_shape?.join(" × ") ?? "—"}</span>
+              </div>
+              <div className="score-list">
+                {(parsed.class_names ?? []).map((name: string, index: number) => (
+                  <div className="score-row" key={name}>
+                    <span>{name}</span>
+                    <div className="score-track"><i style={{ width: `${Math.max(0, Math.min(1, Number(scores[index] ?? 0))) * 100}%` }} /></div>
+                    <small>{percent(scores[index])}</small>
+                  </div>
+                ))}
+              </div>
+              <details>
+                <summary>逐窗口标签（最多前 200 个窗口）</summary>
+                <div className="table-scroll">
+                  <table>
+                    <thead><tr><th>窗口</th><th>标签</th></tr></thead>
+                    <tbody>
+                      {(parsed.window_labels ?? []).map((labels: string[], index: number) => (
+                        <tr key={index}><td>{index + 1}</td><td>{labels.join("、") || "正常"}</td></tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+              <details>
+                <summary>完整 JSON</summary>
+                <pre className="result">{result}</pre>
+              </details>
+            </div>
           ) : (
-            <pre className="result">{result || "结果将在这里显示。"}</pre>
+            <Notice tone="info">选择模型并粘贴信号矩阵后运行预测。</Notice>
           )}
         </Panel>
       </div>

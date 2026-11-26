@@ -1,5 +1,6 @@
 import { createElement } from "react";
 import type { DatasetSegment, DatasetSegments } from "../../../api/client";
+import { metadataLabel, splitLabel } from "../../../app/formatters";
 import { Notice } from "../../../components/Notice";
 import { Panel } from "../../../components/Panel";
 import { MultiValueFilter } from "../MultiValueFilter";
@@ -93,14 +94,10 @@ export function DatasetRecordsPanel({
                 onChange={(event) => onSplitFilterChange(event.target.value)}
               >
                 <option value="all">全部切分</option>
-                {(segments?.facets.splits ?? ["train", "gap", "test"]).map(
+                {(segments?.facets.splits ?? ["train", "gap", "validation", "test"]).map(
                   (value) => (
                     <option key={value} value={value}>
-                      {value === "train"
-                        ? "训练"
-                        : value === "gap"
-                          ? "间隔"
-                          : "测试"}
+                      {splitLabel(value)}
                     </option>
                   ),
                 )}
@@ -109,7 +106,7 @@ export function DatasetRecordsPanel({
             {Object.entries(segments?.metadata_facets ?? {}).map(
               ([key, values]) => (
                 <label key={key}>
-                  {key}
+                  {metadataLabel(key)}
                   <select
                     value={metadataFilters[key] ?? ""}
                     onChange={(event) =>
@@ -160,19 +157,22 @@ export function DatasetRecordsPanel({
                     <th>长度</th>
                     <th>采样率</th>
                     {Object.keys(segments.metadata_facets ?? {}).map((key) => (
-                      <th key={key}>{key}</th>
+                      <th key={key}>{metadataLabel(key)}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {(segments?.rows ?? []).map((row) => (
+                  {(segments?.rows ?? []).map((row) => {
+                    const rowKey = row.id || `${row.file}:${row.start}`;
+                    const selectedKey = selectedRow
+                      ? selectedRow.id || `${selectedRow.file}:${selectedRow.start}`
+                      : "";
+                    return (
                     <tr
-                      key={row.id}
+                      key={rowKey}
                       tabIndex={0}
-                      aria-selected={selectedRow?.id === row.id}
-                      className={
-                        selectedRow?.id === row.id ? "selected-row" : ""
-                      }
+                      aria-selected={selectedKey === rowKey}
+                      className={selectedKey === rowKey ? "selected-row" : ""}
                       onClick={() => onChooseRow(row)}
                       onKeyDown={(event) => {
                         if (event.key === "Enter" || event.key === " ") {
@@ -184,13 +184,7 @@ export function DatasetRecordsPanel({
                       <td title={row.file}>{row.file}</td>
                       <td>{row.label}</td>
                       <td>{row.group || "—"}</td>
-                      <td>
-                        {row.split === "train"
-                          ? "训练"
-                          : row.split === "gap"
-                            ? "间隔"
-                            : "测试"}
-                      </td>
+                      <td>{splitLabel(row.split)}</td>
                       <td>{row.start.toLocaleString()}</td>
                       <td>{row.length.toLocaleString()}</td>
                       <td>
@@ -202,7 +196,8 @@ export function DatasetRecordsPanel({
                         ),
                       )}
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

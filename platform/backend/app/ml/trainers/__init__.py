@@ -11,9 +11,15 @@ from dataclasses import dataclass
 from typing import Callable
 
 from app.contracts import route_for
-from app.ml.trainers.cnn import train_cnn
 from app.ml.trainers.multilabel import train_multilabel
 from app.ml.trainers.single_label import train_single_label
+
+
+def train_cnn(*args, **kwargs):
+    """Lazy entry point so importing the API does not import torch."""
+    from app.ml.trainers.cnn import train_cnn as implementation
+
+    return implementation(*args, **kwargs)
 
 Run = Callable[..., dict]
 

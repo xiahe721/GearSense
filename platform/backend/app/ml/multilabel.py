@@ -178,89 +178,23 @@ def _group_of(row: Mapping[str, Any]) -> str:
 def split_rows(
     rows: Sequence[Mapping[str, Any]], strategy: str = "file_disjoint", seed: int = 0
 ) -> tuple[list[dict[str, Any]], dict[str, str]]:
-    """Assign train/validation/test labels without breaking source files.
+    """Assign train/validation/test via the shared split engine.
 
-    The MCC5 route prefers holding out complete source files per label
-    combination so validation and test windows never share an acquisition with
-    training.  Combinations with fewer than three files fall back to a temporal
-    split with a gap inside each file, because holding out one of two files
-    would leave no training data for that combination.
+    The engine places each source file in exactly one split, so a file that
+    mixes label combinations cannot leak across train and test.
     """
-    if strategy not in {"file_disjoint", "file_temporal"}:
-        raise ValueError(f"不支持的复合故障切分策略: {strategy}")
-    values = list(rows)
-    sets = [labels_for_row(row) for row in values]
-    assigned: list[str | None] = [None] * len(values)
-    file_mode = False
-    temporal_mode = False
-    for combination in sorted(set(sets), key=lambda item: tuple(item)):
-        members = [index for index, item in enumerate(sets) if item == combination]
-        groups = sorted({_group_of(values[index]) for index in members})
-        # A source file that mixes label combinations cannot be held out for one
-        # combination without leaking the other, so those fall back to time splits.
-        group_combinations = {
-            group: {sets[index] for index in members if _group_of(values[index]) == group}
-            for group in groups
-        }
-        consistent = all(len(items) == 1 for items in group_combinations.values())
-        label_text = combination_text(combination)
-        if strategy == "file_disjoint" and len(groups) >= 3 and consistent:
-            file_mode = True
-            shuffled = list(groups)
-            random.Random(f"{seed}:{label_text}").shuffle(shuffled)
-            test_count = max(1, round(len(groups) * 0.2))
-            validation_count = max(1, round(len(groups) * 0.2))
-            if len(groups) - test_count - validation_count < 1:
-                test_count = 1
-                validation_count = 1
-            test_groups = set(shuffled[:test_count])
-            validation_groups = set(shuffled[test_count : test_count + validation_count])
-            for index in members:
-                group = _group_of(values[index])
-                assigned[index] = (
-                    "test" if group in test_groups else "val" if group in validation_groups else "train"
-                )
-            continue
-        temporal_mode = True
-        for group in groups:
-            ordered = sorted(
-                (index for index in members if _group_of(values[index]) == group),
-                key=lambda index: int(values[index].get("start") or 0),
-            )
-            count = len(ordered)
-            if count < 4:
-                raise ValueError(
-                    f"标签组合“{combination_display(combination)}”在 {group or '未知文件'} 只有 "
-                    f"{count} 个完整窗口，无法切分训练/验证/测试；请增加数据或减小窗口步长"
-                )
-            train_count = max(1, int(count * 0.6))
-            gap_count = int(count * 0.1)
-            validation_count = max(1, int(count * 0.15))
-            if train_count + gap_count + validation_count >= count:
-                gap_count = 0
-                validation_count = 1
-                train_count = count - 2
-            for position, index in enumerate(ordered):
-                assigned[index] = (
-                    "train"
-                    if position < train_count
-                    else "gap"
-                    if position < train_count + gap_count
-                    else "val"
-                    if position < train_count + gap_count + validation_count
-                    else "test"
-                )
-    output = [{**row, "split": assigned[position]} for position, row in enumerate(values)]
-    if file_mode and temporal_mode:
-        description = "按标签组合留出整份来源文件优先；来源不足的组合使用文件内 60/10/15/15 切分"
-        mode = "mixed"
-    elif file_mode:
-        description = "按标签组合留出整份来源文件：训练/验证/测试文件互不重叠"
-        mode = "file_disjoint"
-    else:
-        description = "文件内时间切分：60% 训练 / 10% 空隙 / 15% 验证 / 15% 测试"
-        mode = "file_temporal"
-    return output, {"mode": mode, "description": description}
+    from app.ml.splits import DEFAULT_RATIOS, build_split
+
+    assignment = build_split(
+        rows,
+        strategy=strategy,
+        ratios=DEFAULT_RATIOS,
+        gap_windows=0,
+        seed=seed,
+        cv_folds=0,
+        task_type="multilabel",
+    )
+    return assignment.rows, {"mode": assignment.mode, "description": assignment.description}
 
 
 def make_estimator(kind: str, seed: int = 0, n_estimators: int = 200):

@@ -1,6 +1,6 @@
 from __future__ import annotations
 from datetime import datetime, timezone
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.session import Base
 
@@ -17,7 +17,7 @@ class User(Base):
 
 class DatasetVersion(Base):
     __tablename__ = "dataset_versions"
-    __table_args__ = (UniqueConstraint("dataset_id", "version", name="uq_dataset_versions_dataset_version"),)
+    __table_args__ = (Index("ux_dataset_versions_dataset_version", "dataset_id", "version", unique=True),)
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     dataset_id: Mapped[str] = mapped_column(String(120), index=True)
     version: Mapped[str] = mapped_column(String(64))
@@ -55,7 +55,7 @@ class Workflow(Base):
 
 class RegisteredModel(Base):
     __tablename__ = "registered_models"
-    __table_args__ = (UniqueConstraint("job_id", name="uq_registered_models_job_id"),)
+    __table_args__ = (Index("ux_registered_models_job_id", "job_id", unique=True),)
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     name: Mapped[str] = mapped_column(String(255), index=True)
     version: Mapped[str] = mapped_column(String(64))
@@ -65,6 +65,22 @@ class RegisteredModel(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=False)
     owner_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+class DatasetSegment(Base):
+    __tablename__ = "dataset_segments"
+    id: Mapped[str] = mapped_column(String(200), primary_key=True)
+    version_id: Mapped[str] = mapped_column(String(64), index=True)
+    file: Mapped[str] = mapped_column(String(500), index=True)
+    cls: Mapped[str] = mapped_column(String(500), index=True)
+    cls_cn: Mapped[str] = mapped_column(String(500), default="")
+    labels: Mapped[str] = mapped_column(Text, default="")
+    start: Mapped[int] = mapped_column(Integer)
+    length: Mapped[int] = mapped_column(Integer)
+    group_id: Mapped[str] = mapped_column(String(500), index=True)
+    sample_rate_hz: Mapped[float] = mapped_column(Float, default=0.0)
+    split: Mapped[str] = mapped_column(String(32), default="train", index=True)
+    meta_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
 
 class Prediction(Base):
     __tablename__ = "predictions"

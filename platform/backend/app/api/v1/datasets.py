@@ -9,39 +9,32 @@ from app.auth.dependencies import current_user, require_roles
 from app.db.models import User
 from app.db.session import get_db
 from app.errors import DomainError
-from app.ml.dataset_spec import A6_CHANNEL_NAMES
 from app.ml.training import FEATURE_MODES, MODEL_DEFS
-from app.schemas.api import DatasetImportRequest, DatasetUploadCompleteRequest, RenameItemRequest
+from app.schemas.api import (
+    DatasetImportRequest,
+    DatasetUploadCompleteRequest,
+    PlanPreviewRequest,
+    PreprocessPreviewRequest,
+    RenameItemRequest,
+)
 from app.services import datasets as datasets_service
 from app.services import imports as imports_service
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
-version_router = APIRouter(prefix="/dataset-versions", tags=["dataset-versions"])
-
 
 @router.get("")
 def catalog(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return datasets_service.list_versions(db)
+    return datasets_service.list_versions(db, user)
 
 
 @router.get("/metadata")
 def metadata(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return {"datasets": datasets_service.list_versions(db), "channels": list(A6_CHANNEL_NAMES), "models": MODEL_DEFS, "feature_modes": FEATURE_MODES}
+    return {"datasets": datasets_service.list_versions(db, user), "channels": [], "models": MODEL_DEFS, "feature_modes": FEATURE_MODES}
 
 
 @router.get("/versions")
 def versions(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return datasets_service.list_versions(db)
-
-
-@version_router.get("")
-def version_catalog(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return datasets_service.list_versions(db)
-
-
-@version_router.get("/{version_id}")
-def version_detail(version_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return datasets_service.detail(db, version_id)
+    return datasets_service.list_versions(db, user)
 
 
 @router.get("/{version_id}")
@@ -52,6 +45,31 @@ def detail(version_id: str, user: User = Depends(current_user), db: Session = De
 @router.get("/{version_id}/insights")
 def dataset_insights(version_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     return datasets_service.dataset_insights(db, version_id)
+
+
+@router.get("/{version_id}/plan-schema")
+def dataset_plan_schema(version_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return datasets_service.plan_schema_for(db, version_id)
+
+
+@router.post("/{version_id}/plan-preview")
+def dataset_plan_preview(
+    version_id: str,
+    payload: PlanPreviewRequest,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    return datasets_service.plan_preview_for(db, version_id, payload.plan)
+
+
+@router.post("/{version_id}/preprocess-preview")
+def dataset_preprocess_preview(
+    version_id: str,
+    payload: PreprocessPreviewRequest,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    return datasets_service.preprocess_preview_for(db, version_id, payload)
 
 
 @router.get("/{version_id}/capabilities")

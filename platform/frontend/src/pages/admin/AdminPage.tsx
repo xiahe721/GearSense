@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { request } from "../../api/client";
 import type { User } from "../../api/client";
+import { roleLabel } from "../../app/formatters";
 import { MduiSelect } from "../../components/MduiSelect";
 import { Notice } from "../../components/Notice";
 import { Panel } from "../../components/Panel";
@@ -56,7 +57,7 @@ function AdminPage() {
           </p>
         </div>
       </div>
-      <div className="grid">
+      <div className="grid admin-grid">
         <Panel title="创建用户">
           <form className="form" onSubmit={create}>
             <mdui-text-field
@@ -83,9 +84,9 @@ function AdminPage() {
               value={role}
               onChange={(e) => setRole((e.target as HTMLInputElement).value)}
             >
-              <mdui-menu-item value="researcher">researcher</mdui-menu-item>
-              <mdui-menu-item value="viewer">viewer</mdui-menu-item>
-              <mdui-menu-item value="admin">admin</mdui-menu-item>
+              <mdui-menu-item value="researcher">研究员</mdui-menu-item>
+              <mdui-menu-item value="viewer">只读</mdui-menu-item>
+              <mdui-menu-item value="admin">管理员</mdui-menu-item>
             </MduiSelect>
             <mdui-button variant="filled" type="submit">
               {createElement("mdui-icon-add", { slot: "icon" })}
@@ -104,22 +105,21 @@ function AdminPage() {
               <div className="row" key={item.id}>
                 <div>
                   <b>{item.username}</b>
-                  <small>{item.is_active ? "active" : "disabled"}</small>
+                  <small>{item.is_active ? "启用中" : "已停用"} · {roleLabel(item.role)}</small>
                 </div>
                 <div className="row-actions">
                   <MduiSelect
                     className="compact role-select"
+                    label="角色"
                     variant="outlined"
                     value={item.role}
                     onChange={(event) =>
                       changeRole(item, (event.target as HTMLInputElement).value)
                     }
                   >
-                    <mdui-menu-item value="researcher">
-                      researcher
-                    </mdui-menu-item>
-                    <mdui-menu-item value="viewer">viewer</mdui-menu-item>
-                    <mdui-menu-item value="admin">admin</mdui-menu-item>
+                    <mdui-menu-item value="researcher">研究员</mdui-menu-item>
+                    <mdui-menu-item value="viewer">只读</mdui-menu-item>
+                    <mdui-menu-item value="admin">管理员</mdui-menu-item>
                   </MduiSelect>
                   <mdui-button
                     variant={item.is_active ? "outlined" : "tonal"}

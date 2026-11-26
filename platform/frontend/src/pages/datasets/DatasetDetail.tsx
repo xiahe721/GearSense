@@ -141,17 +141,17 @@ function DatasetDetail({
   const splitTotals =
     segments.data?.summary.splits ??
     (overview.split
-      ? ["train", "gap", "test"].map((key) => ({
+      ? ["train", "gap", "validation", "test"].map((key) => ({
           name: key,
           count: Number(overview.split?.[key] ?? 0),
         }))
       : null);
   const splitText = splitTotals
-    ? `训练 ${Number(splitTotals.find((item: any) => item.name === "train")?.count ?? 0)} / 间隔 ${Number(splitTotals.find((item: any) => item.name === "gap")?.count ?? 0)} / 测试 ${Number(splitTotals.find((item: any) => item.name === "test")?.count ?? 0)}`
+    ? `训练 ${Number(splitTotals.find((item: any) => item.name === "train")?.count ?? 0)} / 间隔 ${Number(splitTotals.find((item: any) => item.name === "gap")?.count ?? 0)} / 验证 ${Number(splitTotals.find((item: any) => item.name === "validation")?.count ?? 0)} / 测试 ${Number(splitTotals.find((item: any) => item.name === "test")?.count ?? 0)}`
     : "未提供";
   const splitChart = (splitTotals ?? []).map((item: any) => ({
     name:
-      item.name === "train" ? "训练" : item.name === "gap" ? "间隔" : "测试",
+      item.name === "train" ? "训练" : item.name === "gap" ? "间隔" : item.name === "validation" ? "验证" : "测试",
     count: Number(item.count),
   }));
   const classFacetOptions: string[] =
@@ -177,6 +177,7 @@ function DatasetDetail({
         classCount={classes.length}
         channelCount={channels.length}
         splitText={splitText}
+        groupCount={segments.data?.facets?.groups?.length ?? overview.groups?.length ?? overview.group_count}
         canTrain={canTrain}
         onTrain={() =>
           onTrain({

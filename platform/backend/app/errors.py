@@ -59,10 +59,19 @@ def message_for_validation(error: RequestValidationError | Exception) -> tuple[s
 
 
 async def request_validation_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
-    message, _field = message_for_validation(exc)
-    return JSONResponse(status_code=422, content={"detail": message})
+    message, field = message_for_validation(exc)
+    return JSONResponse(
+        status_code=422,
+        content={"detail": message, "code": "VALIDATION_ERROR", "field": field, "step": None},
+    )
+
+
+async def domain_error_handler(_: Request, exc: DomainError) -> JSONResponse:
+    content = {"detail": exc.detail, "code": exc.code, "field": exc.field, "step": None}
+    return JSONResponse(status_code=exc.status_code, content=content)
 
 
 def install(app) -> None:
     """Register the error handlers this API renders with."""
+    app.add_exception_handler(DomainError, domain_error_handler)
     app.add_exception_handler(RequestValidationError, request_validation_handler)

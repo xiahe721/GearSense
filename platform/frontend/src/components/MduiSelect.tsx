@@ -11,7 +11,7 @@ export function MduiSelect({
   children,
   ...rest
 }: {
-  value?: string;
+  value?: string | string[];
   onChange?: (event: any) => void;
   children: ReactNode;
   [key: string]: any;

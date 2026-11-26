@@ -7,6 +7,7 @@ import {
   saveAssistantConfig,
   verifyAssistant,
 } from "../../api/client";
+import { MduiSelect } from "../../components/MduiSelect";
 import { Notice } from "../../components/Notice";
 import { Panel } from "../../components/Panel";
 
@@ -78,17 +79,16 @@ function AssistantSettings() {
       }
     >
       <form className="form" onSubmit={save}>
-        <label className="native-field">
-          <span>服务类型</span>
-          <select
-            value={provider}
-            onChange={(event) => setProvider(event.target.value)}
-          >
-            <option value="openai-compatible">OpenAI 兼容接口</option>
-            <option value="ollama">本地 Ollama</option>
-            <option value="mock">离线模拟（演示用）</option>
-          </select>
-        </label>
+        <MduiSelect
+          label="服务类型"
+          variant="outlined"
+          value={provider}
+          onChange={(event) => setProvider((event.target as HTMLInputElement).value)}
+        >
+          <mdui-menu-item value="openai-compatible">OpenAI 兼容接口</mdui-menu-item>
+          <mdui-menu-item value="ollama">本地 Ollama</mdui-menu-item>
+          <mdui-menu-item value="mock">离线模拟（演示用）</mdui-menu-item>
+        </MduiSelect>
         <mdui-text-field
           label="模型名称"
           variant="outlined"

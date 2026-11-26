@@ -177,13 +177,13 @@ class CapabilityTests(unittest.TestCase):
 
     def test_defaults_skip_unavailable_feature_modes(self) -> None:
         _, generic = describe(Path(tempfile.mkdtemp()))
-        self.assertFalse(find(generic["feature_modes"], "compact")["available"])
+        self.assertNotIn("compact", {item["id"] for item in generic["feature_modes"]})
         self.assertEqual(generic["defaults"]["single"]["feature_mode"], "rich")
+        self.assertEqual(generic["defaults"]["multilabel"]["feature_mode"], "compound")
 
         _, a6 = describe(Path(tempfile.mkdtemp()), a6=True)
-        self.assertTrue(find(a6["feature_modes"], "compact")["available"])
-        self.assertEqual(a6["defaults"]["single"]["feature_mode"], "compact")
-        self.assertEqual(a6["defaults"]["multilabel"]["feature_mode"], "compound")
+        self.assertNotIn("compact", {item["id"] for item in a6["feature_modes"]})
+        self.assertEqual(a6["defaults"]["single"]["feature_mode"], "rich")
 
     def test_models_report_their_training_route(self) -> None:
         _, data = describe(Path(tempfile.mkdtemp()))
