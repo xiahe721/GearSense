@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Callable
 
@@ -11,6 +12,7 @@ import numpy as np
 from app.ml.data import signal_path
 from app.ml.plan_resolver import ResolvedPlan
 from app.ml.preprocessing_chain import apply_window
+from app.config import settings
 from app.ml.scalogram import ScalogramConfig, build_cnn, make_scales, scalogram
 from app.storage.uri import path_from_uri
 
@@ -52,13 +54,37 @@ def train_cnn_v2(resolved: ResolvedPlan, artifact_dir: Path, progress: Callable[
     progress(28, "生成 CWT 尺度图")
     scales, _ = make_scales(scalogram_config, resolved.spec.sample_rate_hz)
     images = np.zeros((len(raw), len(channels), scalogram_config.n_scales, scalogram_config.t_bins), dtype=np.float32)
-    for index, segment in enumerate(raw):
-        if cancel.is_set():
-            raise RuntimeError("任务已取消")
-        for position, channel in enumerate(range(segment.shape[1])):
-            images[index, position] = scalogram(segment[:, channel], scalogram_config, resolved.spec.sample_rate_hz, scales)
-        if index % max(1, len(raw) // 8) == 0:
-            progress(28 + int(28 * index / max(len(raw), 1)), f"生成尺度图 {index + 1}/{len(raw)}")
+
+    def render(indices: list[int]) -> int:
+        for index in indices:
+            segment = raw[index]
+            for position, channel in enumerate(range(segment.shape[1])):
+                images[index, position] = scalogram(
+                    segment[:, channel], scalogram_config, resolved.spec.sample_rate_hz, scales
+                )
+        return len(indices)
+
+    workers = min(max(1, int(settings.scalogram_workers)), max(1, len(raw)))
+    if workers == 1:
+        render(list(range(len(raw))))
+        progress(28 + 28, f"生成尺度图 {len(raw)}/{len(raw)}")
+    else:
+        chunk = max(1, min(64, len(raw) // (workers * 8) or 1))
+        chunks = [
+            list(range(start, min(start + chunk, len(raw))))
+            for start in range(0, len(raw), chunk)
+        ]
+        completed = 0
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(render, part) for part in chunks]
+            for future in as_completed(futures):
+                if cancel.is_set():
+                    raise RuntimeError("任务已取消")
+                completed += int(future.result())
+                progress(
+                    28 + int(28 * completed / max(len(raw), 1)),
+                    f"生成尺度图 {completed}/{len(raw)}",
+                )
     train_idx = np.array([i for i, row in enumerate(resolved.rows) if row.get("split") == "train"], dtype=int)
     validation_idx = np.array([i for i, row in enumerate(resolved.rows) if row.get("split") == "validation"], dtype=int)
     test_idx = np.array([i for i, row in enumerate(resolved.rows) if row.get("split") == "test"], dtype=int)

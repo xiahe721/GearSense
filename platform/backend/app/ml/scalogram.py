@@ -36,7 +36,16 @@ def scalogram(x: np.ndarray, config: ScalogramConfig, sample_rate_hz: float, sca
 
     if scales is None:
         scales, _ = make_scales(config, sample_rate_hz)
-    coefficients, _ = pywt.cwt(x, scales, config.wavelet, sampling_period=1.0 / float(sample_rate_hz))
+    # FFT convolution is substantially faster than pywt's default direct
+    # convolution for the 512-2048 sample windows used here, and the
+    # difference is at floating-point noise level.
+    coefficients, _ = pywt.cwt(
+        x,
+        scales,
+        config.wavelet,
+        sampling_period=1.0 / float(sample_rate_hz),
+        method="fft",
+    )
     amplitude = np.abs(coefficients)
     step = max(amplitude.shape[1] // int(config.t_bins), 1)
     usable = (amplitude.shape[1] // step) * step

@@ -42,6 +42,10 @@ def extract(x, fs, meta):        # x -> dict[str, float]
 
 Every route cuts the input into model windows, applies the stored preprocessing chain, extracts features/scalograms, and aggregates window decisions. A single-label request with 40,000 rows is 20 windows of 2,048, not one giant window.
 
+## CWT cost
+
+The scalogram route calls `pywt.cwt` once per channel per window. `pywt.cwt` needs one full convolution per scale, which is why it is the dominant cost. The implementation uses the FFT convolution method (about 2× faster than PyWavelets' default direct convolution) and renders windows in a small thread pool (`A6_SCALOGRAM_WORKERS`, default `min(4, CPU count)`). Thread scaling is limited by PyWavelets/NumPy releasing the GIL only inside the FFT; for very large jobs a chunked process pool or a batched FFT implementation is the next step. Reusing scalograms across hyperparameter searches is the largest remaining win because the images depend only on window content, preprocessing, wavelet, scales, and time bins.
+
 ## Limits
 
 Defaults: 20,000 features, 200,000 training windows, 64 channels, 2s trim, 3s/512MB custom code. They are enforced by the resolver, not by the browser.
