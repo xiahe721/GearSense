@@ -45,6 +45,7 @@ export function RouteStep({
         draft.representation.features = null;
         draft.representation.scalogram = {
           channels: vibrationChannels.length ? vibrationChannels : schema.dataset.channels.map((channel) => channel.index),
+          engine: "auto",
           wavelet: "cmor1.5-1.0",
           n_scales: 40,
           f_lo_hz: 15,

@@ -95,6 +95,7 @@ class ScalogramRepresentation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     channels: list[int] = Field(default_factory=list)
+    engine: Literal["auto", "ptwt", "pywt"] = "pywt"
     wavelet: str = "cmor1.5-1.0"
     n_scales: int = Field(40, ge=8, le=128)
     f_lo_hz: float = Field(15.0, gt=0)

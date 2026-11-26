@@ -333,7 +333,7 @@ PARAM_LABELS = {
     "value": "阈值", "scope": "作用域",
     "train": "训练比例", "gap": "空隙比例", "validation": "验证比例", "test": "测试比例",
     "wavelet": "小波", "n_scales": "尺度数", "f_lo_hz": "最低频率", "f_hi_hz": "最高频率",
-    "t_bins": "时间格点数", "bands": "频带边界", "band_hz": "包络频带",
+    "t_bins": "时间格点数", "engine": "计算引擎", "bands": "频带边界", "band_hz": "包络频带",
     "n_estimators": "树数量", "max_depth": "最大深度", "max_features": "特征采样",
     "class_weight": "类别权重", "min_samples_leaf": "叶节点最小样本",
     "C": "正则强度 C", "gamma": "核系数 gamma", "kernel": "核函数",
@@ -439,6 +439,7 @@ def plan_schema(snapshot: DatasetSnapshot) -> dict[str, Any]:
                 "id": "scalogram",
                 "available": spec.window > 0,
                 "params": [
+                    _param_def("engine", "select", options=["auto", "ptwt", "pywt"], default="auto"),
                     _param_def("wavelet", "select", options=["cmor1.5-1.0", "morl", "cgau5"], default="cmor1.5-1.0"),
                     _param_def("n_scales", "int", min=8, max=128, default=40),
                     _param_def("f_lo_hz", "float", min=1, max=band, default=15),

@@ -82,7 +82,14 @@ def _predict_cnn(payload: dict, values: np.ndarray, preprocessing) -> dict:
 
     from app.ml.inference import window_slices
     from app.ml.preprocessing_chain import apply_window
-    from app.ml.scalogram import ScalogramConfig, build_cnn, make_scales, scalogram
+    from app.ml.scalogram import (
+        ScalogramConfig,
+        build_cnn,
+        make_scales,
+        scalogram,
+        scalogram_batch_ptwt,
+        scalogram_engine,
+    )
 
     spec = DatasetSpec.from_metadata(payload["feature_spec"])
     channels = [int(channel) for channel in payload["feature_spec"].get("channels") or []]
@@ -95,14 +102,32 @@ def _predict_cnn(payload: dict, values: np.ndarray, preprocessing) -> dict:
         f_lo_hz=float(raw_config.get("f_lo_hz") or 15),
         f_hi_hz=float(raw_config.get("f_hi_hz") or spec.band_limit_hz),
         t_bins=int(raw_config.get("t_bins") or 128),
+        engine=str(raw_config.get("engine") or "pywt"),
     )
     scales, _ = make_scales(config, spec.sample_rate_hz)
     slices = window_slices(int(values.shape[0]), int(spec.window))
-    images = np.zeros((len(slices), len(channels), config.n_scales, config.t_bins), dtype=np.float32)
-    for index, part in enumerate(slices):
-        segment = apply_window(values[part], spec.sample_rate_hz, preprocessing if isinstance(preprocessing, list) else []).values
-        for position, channel in enumerate(channels):
-            images[index, position] = scalogram(segment[:, channel].astype(np.float64), config, spec.sample_rate_hz, scales)
+    engine = scalogram_engine(config)
+    if engine == "ptwt":
+        segments = []
+        for part in slices:
+            segment = apply_window(values[part], spec.sample_rate_hz, preprocessing if isinstance(preprocessing, list) else []).values
+            if segment.shape[0] != int(spec.window):
+                raise ValueError("尺度图路线要求所有窗口长度一致")
+            segments.append(segment[:, channels])
+        images = scalogram_batch_ptwt(
+            np.asarray(segments, dtype=np.float32),
+            config,
+            spec.sample_rate_hz,
+            scales,
+            device=settings.scalogram_device,
+            chunk=settings.scalogram_batch_rows,
+        )
+    else:
+        images = np.zeros((len(slices), len(channels), config.n_scales, config.t_bins), dtype=np.float32)
+        for index, part in enumerate(slices):
+            segment = apply_window(values[part], spec.sample_rate_hz, preprocessing if isinstance(preprocessing, list) else []).values
+            for position, channel in enumerate(channels):
+                images[index, position] = scalogram(segment[:, channel].astype(np.float64), config, spec.sample_rate_hz, scales)
     mean = np.asarray(payload.get("mean", 0), dtype=np.float32)
     std = np.asarray(payload.get("std", 1), dtype=np.float32)
     images = (images - mean) / np.where(std > 1e-6, std, 1.0)

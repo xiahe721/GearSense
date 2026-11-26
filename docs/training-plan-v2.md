@@ -44,7 +44,7 @@ Every route cuts the input into model windows, applies the stored preprocessing 
 
 ## CWT cost
 
-The scalogram route calls `pywt.cwt` once per channel per window. `pywt.cwt` needs one full convolution per scale, which is why it is the dominant cost. The implementation uses the FFT convolution method (about 2× faster than PyWavelets' default direct convolution) and renders windows in a small thread pool (`A6_SCALOGRAM_WORKERS`, default `min(4, CPU count)`). Thread scaling is limited by PyWavelets/NumPy releasing the GIL only inside the FFT; for very large jobs a chunked process pool or a batched FFT implementation is the next step. Reusing scalograms across hyperparameter searches is the largest remaining win because the images depend only on window content, preprocessing, wavelet, scales, and time bins.
+The scalogram route supports two CWT engines. `pywt` is the compatibility path: it calls `pywt.cwt` per channel/window with the FFT convolution method and a small thread pool (`A6_SCALOGRAM_WORKERS`). `ptwt` is the preferred path for new training: it is a PyTorch port of the same PyWavelets CWT, takes a batch of `window × channel` rows, and can run on CUDA (`A6_SCALOGRAM_DEVICE=auto|cuda|cpu`). The chosen engine is stored in the artifact so prediction is reproducible. Batch size is controlled by `A6_SCALOGRAM_BATCH_ROWS`; the largest remaining win is caching scalograms across hyperparameter searches.
 
 ## Limits
 

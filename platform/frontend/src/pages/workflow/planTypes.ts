@@ -156,6 +156,7 @@ export type Plan = {
     } | null;
     scalogram?: {
       channels: number[];
+      engine: "auto" | "ptwt" | "pywt";
       wavelet: string;
       n_scales: number;
       f_lo_hz: number;

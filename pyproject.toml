@@ -11,6 +11,7 @@ dependencies = [
     "scikit-learn>=1.4",     # 随机森林 / SVM / KNN / 逻辑回归 / 梯度提升 / 指标
     "scipy>=1.11",           # scikit-learn 依赖(本项目不直接调用)
     "pywavelets>=1.4",       # 连续小波变换(CWT)生成时频图
+    "ptwt>=1.0.1",           # GPU 批量 CWT（PyTorch 版 PyWavelets CWT）
     "torch>=2.2",            # CNN 训练(GPU)
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",

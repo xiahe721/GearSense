@@ -13,7 +13,7 @@ from app.ml.data import signal_path
 from app.ml.plan_resolver import ResolvedPlan
 from app.ml.preprocessing_chain import apply_window
 from app.config import settings
-from app.ml.scalogram import ScalogramConfig, build_cnn, make_scales, scalogram
+from app.ml.scalogram import ScalogramConfig, build_cnn, make_scales, scalogram, scalogram_batch_ptwt, scalogram_engine
 from app.storage.uri import path_from_uri
 
 
@@ -29,6 +29,7 @@ def train_cnn_v2(resolved: ResolvedPlan, artifact_dir: Path, progress: Callable[
         f_lo_hz=float(resolved.scalogram.get("f_lo_hz") or 15),
         f_hi_hz=float(resolved.scalogram.get("f_hi_hz") or resolved.spec.band_limit_hz),
         t_bins=int(resolved.scalogram.get("t_bins") or 128),
+        engine=str(resolved.scalogram.get("engine") or "auto"),
     )
     channels = [int(value) for value in resolved.scalogram.get("channels") or []]
     labels = sorted({str(row.get("cls")) for row in resolved.rows})
@@ -53,6 +54,7 @@ def train_cnn_v2(resolved: ResolvedPlan, artifact_dir: Path, progress: Callable[
             y[index] = labels.index(str(row.get("cls")))
     progress(28, "生成 CWT 尺度图")
     scales, _ = make_scales(scalogram_config, resolved.spec.sample_rate_hz)
+    engine = scalogram_engine(scalogram_config)
     images = np.zeros((len(raw), len(channels), scalogram_config.n_scales, scalogram_config.t_bins), dtype=np.float32)
 
     def render(indices: list[int]) -> int:
@@ -64,27 +66,46 @@ def train_cnn_v2(resolved: ResolvedPlan, artifact_dir: Path, progress: Callable[
                 )
         return len(indices)
 
-    workers = min(max(1, int(settings.scalogram_workers)), max(1, len(raw)))
-    if workers == 1:
-        render(list(range(len(raw))))
-        progress(28 + 28, f"生成尺度图 {len(raw)}/{len(raw)}")
+    if engine == "ptwt":
+        def batch_progress(done: int, total: int) -> None:
+            windows_done = min(len(raw), done // max(len(channels), 1))
+            progress(
+                28 + int(28 * done / max(total, 1)),
+                f"生成尺度图 {windows_done}/{len(raw)} · ptwt",
+            )
+
+        images = scalogram_batch_ptwt(
+            raw,
+            scalogram_config,
+            resolved.spec.sample_rate_hz,
+            scales,
+            device=settings.scalogram_device,
+            chunk=settings.scalogram_batch_rows,
+            progress=batch_progress,
+            cancel=cancel.is_set,
+        )
     else:
-        chunk = max(1, min(64, len(raw) // (workers * 8) or 1))
-        chunks = [
-            list(range(start, min(start + chunk, len(raw))))
-            for start in range(0, len(raw), chunk)
-        ]
-        completed = 0
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = [pool.submit(render, part) for part in chunks]
-            for future in as_completed(futures):
-                if cancel.is_set():
-                    raise RuntimeError("任务已取消")
-                completed += int(future.result())
-                progress(
-                    28 + int(28 * completed / max(len(raw), 1)),
-                    f"生成尺度图 {completed}/{len(raw)}",
-                )
+        workers = min(max(1, int(settings.scalogram_workers)), max(1, len(raw)))
+        if workers == 1:
+            render(list(range(len(raw))))
+            progress(28 + 28, f"生成尺度图 {len(raw)}/{len(raw)}")
+        else:
+            chunk = max(1, min(64, len(raw) // (workers * 8) or 1))
+            chunks = [
+                list(range(start, min(start + chunk, len(raw))))
+                for start in range(0, len(raw), chunk)
+            ]
+            completed = 0
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = [pool.submit(render, part) for part in chunks]
+                for future in as_completed(futures):
+                    if cancel.is_set():
+                        raise RuntimeError("任务已取消")
+                    completed += int(future.result())
+                    progress(
+                        28 + int(28 * completed / max(len(raw), 1)),
+                        f"生成尺度图 {completed}/{len(raw)}",
+                    )
     train_idx = np.array([i for i, row in enumerate(resolved.rows) if row.get("split") == "train"], dtype=int)
     validation_idx = np.array([i for i, row in enumerate(resolved.rows) if row.get("split") == "validation"], dtype=int)
     test_idx = np.array([i for i, row in enumerate(resolved.rows) if row.get("split") == "test"], dtype=int)
@@ -164,6 +185,7 @@ def train_cnn_v2(resolved: ResolvedPlan, artifact_dir: Path, progress: Callable[
         "band_limit_hz": resolved.spec.band_limit_hz,
         "channel_details": [channel.to_metadata() for channel in resolved.spec.channels],
         "scalogram": {
+            "engine": engine,
             "wavelet": scalogram_config.wavelet,
             "n_scales": scalogram_config.n_scales,
             "f_lo_hz": scalogram_config.f_lo_hz,

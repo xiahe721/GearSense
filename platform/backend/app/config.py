@@ -26,6 +26,8 @@ class Settings:
     secrets_key: str | None
     custom_code_enabled: bool
     scalogram_workers: int
+    scalogram_batch_rows: int
+    scalogram_device: str
 
     @property
     def legacy_dataset_path(self) -> Path:
@@ -51,7 +53,12 @@ class Settings:
             scalogram_workers = max(1, int(os.getenv("A6_SCALOGRAM_WORKERS", str(default_workers))))
         except ValueError:
             scalogram_workers = default_workers
-        return cls(root, data_root, os.getenv("A6_DATABASE_URL", f"sqlite:///{data_root / 'gearsense.sqlite3'}"), os.getenv("A6_REDIS_URL", "redis://localhost:6379/0"), environment, os.getenv("A6_OBJECT_STORAGE_URL") or None, os.getenv("A6_OBJECT_STORAGE_BUCKET", "gearsense"), os.getenv("A6_OBJECT_STORAGE_ACCESS_KEY") or None, os.getenv("A6_OBJECT_STORAGE_SECRET_KEY") or None, os.getenv("A6_SECRET_KEY", "development-secret"), allowed or (data_root,), os.getenv("A6_BOOTSTRAP_ADMIN_USERNAME", "admin"), os.getenv("A6_BOOTSTRAP_ADMIN_PASSWORD", "change-me"), os.getenv("A6_ASSISTANT_MODEL") or None, os.getenv("A6_ASSISTANT_API_KEY") or None, os.getenv("A6_ASSISTANT_BASE_URL") or None, os.getenv("A6_SECRETS_KEY") or None, custom_code_enabled, scalogram_workers)
+        try:
+            scalogram_batch_rows = max(1, int(os.getenv("A6_SCALOGRAM_BATCH_ROWS", "256")))
+        except ValueError:
+            scalogram_batch_rows = 256
+        scalogram_device = os.getenv("A6_SCALOGRAM_DEVICE", "auto").strip().lower() or "auto"
+        return cls(root, data_root, os.getenv("A6_DATABASE_URL", f"sqlite:///{data_root / 'gearsense.sqlite3'}"), os.getenv("A6_REDIS_URL", "redis://localhost:6379/0"), environment, os.getenv("A6_OBJECT_STORAGE_URL") or None, os.getenv("A6_OBJECT_STORAGE_BUCKET", "gearsense"), os.getenv("A6_OBJECT_STORAGE_ACCESS_KEY") or None, os.getenv("A6_OBJECT_STORAGE_SECRET_KEY") or None, os.getenv("A6_SECRET_KEY", "development-secret"), allowed or (data_root,), os.getenv("A6_BOOTSTRAP_ADMIN_USERNAME", "admin"), os.getenv("A6_BOOTSTRAP_ADMIN_PASSWORD", "change-me"), os.getenv("A6_ASSISTANT_MODEL") or None, os.getenv("A6_ASSISTANT_API_KEY") or None, os.getenv("A6_ASSISTANT_BASE_URL") or None, os.getenv("A6_SECRETS_KEY") or None, custom_code_enabled, scalogram_workers, scalogram_batch_rows, scalogram_device)
 
     def ensure_dirs(self) -> None:
         for part in ("datasets", "uploads", "artifacts/runs", "artifacts/models", "cache", "logs"):
