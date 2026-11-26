@@ -274,7 +274,11 @@ function JobDetail({
                     <Metric label="准确率" value={metrics.accuracy} />
                     <Metric label="Macro F1" value={metrics.macro_f1} />
                     <Metric label="加权 F1" value={metrics.weighted_f1} />
-                    <Metric label="交叉验证 Macro F1" value={metrics.cv_macro_f1} />
+                    <Metric
+                      label="交叉验证 Macro F1"
+                      value={metrics.cv_macro_f1}
+                      emptyLabel="未计算"
+                    />
                   </div>
                   <div
                     className={`grid ${
@@ -332,15 +336,24 @@ function JobDetail({
               {result.history?.length > 0 && (
                 <Panel title="训练过程">
                   <div className="list">
-                    {result.history.map((item: any) => (
-                      <div className="row" key={item.epoch}>
-                        <span>Epoch {item.epoch}</span>
-                        <small>
-                          loss {Number(item.train_loss).toFixed(4)} · test F1{" "}
-                          {Number(item.test_macro_f1).toFixed(4)}
-                        </small>
-                      </div>
-                    ))}
+                    {result.history.map((item: any) => {
+                      const score =
+                        item.validation_macro_f1 ?? item.test_macro_f1;
+                      const finite =
+                        typeof score === "number" && Number.isFinite(score);
+                      return (
+                        <div className="row" key={item.epoch}>
+                          <span>Epoch {item.epoch}</span>
+                          <small>
+                            loss {Number(item.train_loss).toFixed(4)} ·{" "}
+                            {item.validation_macro_f1 != null
+                              ? "验证 F1"
+                              : "测试 F1"}{" "}
+                            {finite ? score.toFixed(4) : "—"}
+                          </small>
+                        </div>
+                      );
+                    })}
                   </div>
                 </Panel>
               )}
