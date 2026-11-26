@@ -62,7 +62,8 @@ def probe_path(path: Path, dataset_name: str = "") -> dict[str, Any]:
     return {"files": result, "tree": tree, "supported_suffixes": sorted(SUPPORTED_SUFFIXES), "file_count": len(result), "tree_file_count": sum(entry["type"] == "file" for entry in tree), "hints": hints}
 
 #: A compressed member is never read whole beyond this size during probing.
-MAX_PROBE_MEMBER_BYTES = 64 * 1024 * 1024
+#: A6 DAQ exports are ~80 MB each; the probe still reads only a 256 KB prefix.
+MAX_PROBE_MEMBER_BYTES = 256 * 1024 * 1024
 
 
 def probe_zip(path: Path, dataset_name: str = "") -> dict[str, Any]:
