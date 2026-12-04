@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Sparkles, X } from "lucide-react";
 import { assistantStatus, streamAssistantMessage } from "../../api/client";
@@ -14,6 +14,12 @@ import {
   scopeLabelOf,
   useAssistant,
 } from "./store";
+
+// Markdown pulls in the remark/unified stack; load it only when an answer exists,
+// so the main bundle stays small for users who never open the assistant.
+const Markdown = lazy(() =>
+  import("../../components/Markdown").then((module) => ({ default: module.Markdown })),
+);
 
 type Scope = {
   dataset?: string;
@@ -323,7 +329,11 @@ function AssistantPanel({
                       canApply={canApply("training_plan")}
                     />
                   )}
-                  {turn.text && <p>{turn.text}</p>}
+                  {turn.text && (
+                    <Suspense fallback={<p className="assistant-plain">{turn.text}</p>}>
+                      <Markdown>{turn.text}</Markdown>
+                    </Suspense>
+                  )}
                   {turn.error && <p className="assistant-error">{turn.error}</p>}
                   {!turn.text && !turn.error && turn.tools.length === 0 && (
                     <p className="muted">思考中…</p>
