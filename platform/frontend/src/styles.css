@@ -2333,3 +2333,22 @@ mdui-button-icon[classname~="mobile-drawer-close"] {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.assistant-scope {
+  display: flex;
+  align-items: center;
+  gap: var(--gs-space-2);
+  padding: var(--gs-space-2) var(--gs-space-4);
+  border-bottom: 1px solid rgb(var(--mdui-color-outline-variant));
+}
+.assistant-scope select {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: var(--gs-space-1) var(--gs-space-2);
+  border: 1px solid rgb(var(--mdui-color-outline));
+  border-radius: var(--mdui-shape-corner-small);
+  background: rgb(var(--mdui-color-surface));
+  color: rgb(var(--mdui-color-on-surface));
+  font: inherit;
+  font-size: 0.8rem;
+}

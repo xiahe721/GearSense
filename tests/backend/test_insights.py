@@ -245,6 +245,34 @@ class InsightServiceTests(unittest.TestCase):
         )
         self.db.commit()
 
+    def test_card_accepts_the_segment_summary_shapes(self) -> None:
+        from app.insights.dataset import dataset_card
+
+        manifest = {
+            "name": "Demo",
+            "overview": {"sample_rate_hz": 12800, "window": 2048, "file_count": 2, "class_count": 2},
+        }
+        modern = dataset_card(
+            manifest,
+            summary={
+                "classes": [{"id": "normal", "name": "正常", "segments": 5}, {"id": "fault", "name": "故障", "segments": 3}],
+                "splits": [{"name": "train", "count": 6}, {"name": "test", "count": 2}],
+                "total": 8,
+            },
+        )
+        self.assertEqual(modern["shape"]["segments"], 8)
+        self.assertEqual({item["id"] for item in modern["labels"]["classes"]}, {"normal", "fault"})
+
+        legacy = dataset_card(
+            manifest,
+            summary={
+                "classes": [{"name": "normal", "count": 5}, {"name": "fault", "count": 3}],
+                "splits": [{"name": "train", "count": 6}, {"name": "test", "count": 2}],
+                "total": 8,
+            },
+        )
+        self.assertEqual(legacy["shape"]["segments"], 8)
+
     def test_dataset_insights_include_the_version_id(self) -> None:
         root = Path(tempfile.mkdtemp())
         self.add_version(write_package(root), root)

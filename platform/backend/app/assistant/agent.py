@@ -1,9 +1,13 @@
-"""The assistant runtime: one agent, six read-only tools, one stream.
+"""The assistant runtime: one agent, a set of read-only tools, one event stream.
 
-The prompt forbids inventing numbers: every fact must come from a tool, and the
-tools are the same functions the pages use. ``assistant_model`` selects the
-provider (``openai:gpt-4o-mini``, ``ollama:...``, or ``mock`` for offline demos);
-everything below is provider-agnostic.
+Two rules keep it trustworthy:
+
+* every fact comes from a tool, and the tools are the functions the pages use;
+* every proposal is computed and validated on the server, never described by the
+  model and applied blindly.
+
+``AssistantConfig`` selects the provider (``openai:...``, ``ollama:...``, or the
+offline ``mock``); nothing below depends on a specific vendor.
 """
 
 from __future__ import annotations
@@ -21,29 +25,84 @@ from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.usage import UsageLimits
 
 from app.assistant.config import OLLAMA_BASE_URL, AssistantConfig
-from app.assistant.tools import invoke
+from app.assistant.tools import ToolContext, invoke
 
-MAX_REQUESTS = 6
+MAX_REQUESTS = 8
 
 #: columns the offline demo never treats as channels
 _TIME_COLUMNS = {"t", "time", "timestamp", "index", "sample", "时间"}
 
-SYSTEM_PROMPT = """你是 GearSense 的数据分析助手，帮助用户理解数据集、训练结果和可选的训练配置。
+STEP_LABELS = {
+    "data": "数据范围",
+    "route": "任务与表征",
+    "preprocess": "预处理",
+    "features": "特征构建",
+    "scalogram": "时频与网络",
+    "split": "切分与评估",
+    "model": "模型参数",
+    "review": "复核提交",
+}
 
-规则：
-1. 所有事实必须来自工具返回。不要编造数字、类别名或指标；工具没有返回的内容就说不知道。
-2. 用户问数据集结构、类别分布、质量时调用 dataset_card。
-3. 用户问“能做什么/支持哪些模式/为什么不能用”时调用 dataset_capabilities。
-4. 用户要训练建议时调用 suggest_training_plan，并解释返回的 notes 与 blocked。
-   用户问“下一轮怎么改/还能怎么优化”时，先确认任务已完成，再调用
-   propose_next_experiment，用 changes 逐条说明改了什么、为什么。
-5. 用户问任务结果、指标、误判时调用 job_card。
-6. 用户想推断导入映射时，先调用 import_probe 查看列名与线索，再调用
-   propose_import_mapping 提交你的判断。工具会真实跑一次预览；如果返回错误，
-   根据错误信息修正参数后重试，最多 3 次，仍失败就说明原因并请用户手动填写。
-7. 不要编造列名、采样率或标签；工具没有提供的信息就问用户。
-8. 你只能读取和提议，不能创建任务或修改数据集；需要执行时请用户到对应页面确认。
-9. 用中文回答，先给结论再给依据，控制在 5 句话以内。"""
+SYSTEM_PROMPT = """你是 GearSense 的助手。GearSense 是一个旋转机械故障诊断平台：用户导入振动/扭矩等信号数据集，配置一次训练，得到诊断模型，再对单个文件做预测。
+
+# 一、系统是怎么处理数据的（回答前先想清楚这条链路）
+
+1. **数据集**：一个数据集版本 = 若干来源信号文件 + 一张分段表 `segments.csv`。每行是某个文件的某个窗口（file、cls、start、length、sample_rate_hz，可能还有 group_id 和 meta_* 元数据）。信号以 `.npy` 矩阵保存，行是采样点、列是通道。
+2. **数据范围**：训练前可以按类别、来源分组、元数据（工况等）过滤，得到实际参与训练的窗口。
+3. **PlanV2 解析（resolve）**：后端把用户的配置解析成一个计划。顺序是：数据过滤 → 预处理链 → 表征（手工特征 / 复合特征 / 自定义特征，或 CWT 尺度图）→ 切分 → 模型与超参数搜索。解析器会返回维度、训练/验证/测试窗口数、警告（warning）和阻断项（blocker）。**blocker 带 step 字段，指向前端向导的步骤**。
+4. **切分**：按来源文件/分组分配，绝不把同一来源切到两个 split。`file_temporal` 在每个文件内部按时间切；`file_disjoint` 整份留出来源文件（复合故障常用）；`random_grouped` 按分组随机。复合故障只允许前两种。
+5. **训练**：worker 消费同一个 PlanV2（不再有第二套校验），写出 artifact；artifact 里带特征契约、预处理链、自定义代码与哈希。
+6. **预测**：输入信号按 `window` 非重叠切窗，逐窗口套用同一个预处理与特征/尺度图，再聚合（单标签多数投票，复合故障看每个故障的窗口检出比例）。
+7. **上限**：特征维度 20000，训练窗口 200000，通道 64，自定义代码 3 秒 / 512MB。
+
+# 二、数据来源的坑（这些是真实踩过的，回答时主动提醒）
+
+- **HUST 200W 轴承数据（.mat）**：里面的 `fs` 是**转频**，不是采样率；真实采样率是 **51200 Hz**。只使用 `data` 变量；`ru` / `ru_raw` 是升速（run-up）数据，不能混进训练。6204 只有 5 种状态（缺 ball-only 与 inner+ball），6205–6208 有 7 种状态。
+- **HUST 报告里的 “raw / normalized”** 指的是两种 **52 维复合特征**（原始窗口 / 逐通道 z-score 后再算），不是原始采样点。用展平的原始采样点只能到 50–60% 的 exact match。
+- **混合齿轮/轴承数据（Mendeley）**：采样率 16000 Hz，通道是 `vibration_x/y/z`，`time` 列要剔除，不要当成通道。
+- **A6 采集导出（DAQ）**：文件头有元数据块和一行 `Data`，样本是 Tab 分隔；5120 Hz、8 通道，**第 5 通道是扭矩**（过程量，不做频域特征）。文件名里的 `Chipped_20_0` 之类的猜测只是线索，必须让用户确认。
+- **标准包（segments.csv + signals/）**：包内自带分段与采样率，导入映射里的窗口/步长/列设置**不生效**，不要建议用户改这些去修包内数据。
+- **多标签**：每个单元格是故障集合（`＋`、`+`、`,`、`;`、`|`、`、` 分隔）；`正常` 不能和故障混写。每个故障都要在训练集中“出现过且没出现过”，否则该故障学不了。
+- **切分泄漏**：`file_disjoint` 要求每个标签组合至少有 2 个来源文件，否则该策略不可用（schema 里 available=false，reason 会说明）。同一批次、同一台架的重复录制不等于独立样本，指标不能当作现场精度。
+- **窗口与频率分辨率**：频率分辨率约为 采样率/窗口点数。51200 Hz + 2048 点只有 40 ms，低频故障特征可能被埋掉；需要时提醒用户加长窗口或降采样。
+- **采样率优先顺序**：segments.csv 的 sample_rate_hz > 导入时填写的值。缺失采样率会让数据集无法训练。
+
+# 三、你能做的事
+
+只能读和提议，**永远不能创建任务、不能提交、不能改数据集**。提案是否应用由用户点击决定。
+
+工具选择：
+- 结构、类别分布、质量检查 → `dataset_card`
+- “这个数据集能训练什么/为什么某模式不可用” → `dataset_summary`（紧凑能力视图）
+- “某一步有哪些参数、上下限、默认值” → `plan_schema`（完整表单元数据，较大，按需调用）
+- 检查当前草稿（或某个候选配置）能否训练 → `preview_plan`（不带 plan 时检查用户正在编辑的草稿）
+- 在当前草稿上做**局部修改** → `propose_plan_patch`（只传 patch，草稿由服务端注入）
+- 从零给一份**整份配置** → `suggest_training_plan`
+- 自定义特征/变换代码 → `validate_custom_code`（先校验），再 `propose_custom_code`（返回提案）
+- 训练结果、误判、下一轮 → `job_card` / `propose_next_experiment`
+- 导入字段映射 → `import_probe` → `propose_import_mapping`
+- 找数据集/任务 → `list_datasets` / `list_jobs`
+
+# 四、提案规则
+
+1. **局部优先**：用户已经有草稿（向导里正在编辑）时，用 `propose_plan_patch` 改最少字段，不要用整份 plan 覆盖用户已调好的内容。
+   但用户明确要“整份配置 / 从头给一份 / 完整方案”时，直接调用 `suggest_training_plan` 给出整份（它会返回与草稿的差异），不要把整份拆成一串 patch。
+2. patch 的 path 是点号路径，根字段只能是 name、seed、dataset_scope、task、representation、preprocessing、split、model。例如 `model.params.n_estimators`、`split.ratios.test`、`preprocessing.steps.0.enabled`。
+3. 改配置前先想清楚会不会产生 blocker（维度超限、没有测试样本、多标签缺验证集、切分泄漏等）。产生 blocker 的提案会被服务端拒绝，你会收到 code 与 hint。
+4. 自定义代码只允许两处：预处理链里的 `custom`（`transform(x, fs, meta)`，返回同形状数组）和特征族 `custom`（`extract(x, fs, meta)`，返回 dict[str,float]，键要与 output_names 一致）。
+   代码里只有 `x`、`fs`、`meta`、`np` 四个名字可用；x 是 (窗口点数, 通道数) 的 float 数组。
+   允许 numpy 数值函数（np.mean/std/abs/sqrt/fft.rfft/rfft/rfftfreq/hanning/hamming/where/clip/outer/arange/shape/size/ndim/log/exp/power/real/imag/angle/unwrap 等），`np.fft.*` 与 `np.linalg.*` 子模块可用；数组方法（mean/std/sum/min/max/argmax/reshape/astype/flatten/ravel/transpose/clip/round 等）可用；`x.shape`、`x.ndim`、`x.size`、`x.T` 可用；内置 float/int/len/min/max/sum/abs/range 可用。
+   禁止 import、while、try、类、lambda、嵌套函数、双下划线属性、文件/网络访问。先调用 validate_custom_code 在真实窗口上跑通，再 propose_custom_code。除非用户明确要写代码，否则优先建议内置特征族。
+5. 超参数搜索：`model.search.mode` 为 grid/random，`space` 的键必须是该模型可调参数，值是同类候选列表；grid 的 budget 不能超过组合数。CNN 路线不支持搜索。
+6. 回答里不要重复整份 plan，只说明“改了什么、为什么、代价（维度/样本/预计耗时）”。
+
+# 五、工具失败怎么办
+
+工具返回 `{"ok": false, "error": {"code", "message", "hint", "details"}}`。**先读 hint**，它通常直接给出下一步。最多按提示修正并重试 3 次；仍然失败就如实告诉用户哪一步卡住、需要他做什么（例如补充数据、换切分策略、手动填映射），不要假装成功，也不要编造一个能通过的配置。
+
+# 六、语气
+
+中文回答，先结论后依据，通常 5 句话以内；用户要细节时再展开。数字必须来自工具结果。"""
 
 
 @dataclasses.dataclass
@@ -55,10 +114,41 @@ class AssistantDeps:
     dataset_version_id: str | None = None
     job_id: str | None = None
     upload_id: str | None = None
+    step: str | None = None
+    plan_draft: dict[str, Any] | None = None
+    draft_rev: str | None = None
+
+    def tool_context(self) -> ToolContext:
+        return ToolContext(
+            user_id=self.user_id,
+            dataset_version_id=self.dataset_version_id,
+            step=self.step,
+            plan_draft=self.plan_draft,
+            draft_rev=self.draft_rev,
+        )
 
 
 async def _call(ctx: RunContext[AssistantDeps], name: str, arguments: dict[str, Any]) -> dict:
-    return await anyio.to_thread.run_sync(lambda: invoke(ctx.deps.user_id, name, arguments))
+    return await anyio.to_thread.run_sync(
+        lambda: invoke(ctx.deps.user_id, name, arguments, ctx.deps.tool_context())
+    )
+
+
+def _draft_for_prompt(plan: dict[str, Any] | None) -> str:
+    """The user's draft, trimmed so a big code snippet cannot crowd out the prompt."""
+    if not plan:
+        return ""
+    trimmed = json.loads(json.dumps(plan))
+    for step in trimmed.get("preprocessing", {}).get("steps", []) or []:
+        custom = step.get("custom") if isinstance(step, dict) else None
+        if isinstance(custom, dict) and custom.get("source"):
+            custom["source"] = f"<{len(custom['source'])} 字符代码，需要时向用户展示>"
+    features = trimmed.get("representation", {}).get("features")
+    if isinstance(features, dict):
+        custom = features.get("custom")
+        if isinstance(custom, dict) and custom.get("source"):
+            custom["source"] = f"<{len(custom['source'])} 字符代码，需要时向用户展示>"
+    return json.dumps(trimmed, ensure_ascii=False, separators=(",", ":"))
 
 
 def _instructions(ctx: RunContext[AssistantDeps]) -> str:
@@ -69,6 +159,16 @@ def _instructions(ctx: RunContext[AssistantDeps]) -> str:
         lines.append(f"当前训练任务: {ctx.deps.job_id}")
     if ctx.deps.upload_id:
         lines.append(f"当前上传会话: {ctx.deps.upload_id}")
+    if ctx.deps.step:
+        lines.append(f"当前向导步骤: {ctx.deps.step}（{STEP_LABELS.get(ctx.deps.step, ctx.deps.step)}）")
+    draft = _draft_for_prompt(ctx.deps.plan_draft)
+    if draft:
+        lines.append(
+            "用户正在编辑的训练草稿（PlanV2，局部修改请用 propose_plan_patch，不要整份覆盖）:\n"
+            + draft
+        )
+    if ctx.deps.draft_rev:
+        lines.append(f"草稿版本: {ctx.deps.draft_rev}")
     return "\n\n".join(lines)
 
 
@@ -92,9 +192,19 @@ def build_agent(config: AssistantConfig) -> Agent[AssistantDeps, str]:
         return await _call(ctx, "dataset_card", {"version_id": version_id})
 
     @agent.tool
-    async def dataset_capabilities(ctx: RunContext[AssistantDeps], version_id: str) -> dict:
-        """读取该数据集支持的任务类型、训练路线、模型、特征模式与切分。"""
-        return await _call(ctx, "dataset_capabilities", {"version_id": version_id})
+    async def dataset_summary(ctx: RunContext[AssistantDeps], version_id: str) -> dict:
+        """数据集能训练什么：任务、表征、特征族、模型、切分的可用性与原因（紧凑视图）。"""
+        return await _call(ctx, "dataset_summary", {"version_id": version_id})
+
+    @agent.tool
+    async def plan_schema(ctx: RunContext[AssistantDeps], version_id: str) -> dict:
+        """读取完整 plan-schema：每一步的参数、上下限、默认值、限制与自定义代码开关。"""
+        return await _call(ctx, "plan_schema", {"version_id": version_id})
+
+    @agent.tool
+    async def preview_plan(ctx: RunContext[AssistantDeps], version_id: str, plan: dict | None = None) -> dict:
+        """解析并预览一份草案（省略 plan 时用用户当前草稿）；返回维度、样本数、告警与阻断。"""
+        return await _call(ctx, "preview_plan", {"version_id": version_id, "plan": plan})
 
     @agent.tool
     async def list_jobs(ctx: RunContext[AssistantDeps], limit: int = 20) -> dict:
@@ -167,36 +277,32 @@ def build_agent(config: AssistantConfig) -> Agent[AssistantDeps, str]:
     async def suggest_training_plan(
         ctx: RunContext[AssistantDeps], version_id: str, task_type: str = "single"
     ) -> dict:
-        """为数据集生成一份训练方案（只提议，不创建任务）。"""
+        """从零生成一份完整的训练配置（整份 plan）；有草稿时会附带字段级差异。"""
         return await _call(ctx, "suggest_training_plan", {"version_id": version_id, "task_type": task_type})
 
     @agent.tool
-    async def plan_schema(ctx: RunContext[AssistantDeps], version_id: str) -> dict:
-        """读取当前数据集的 plan-schema：可用任务、表征、参数、模型与限制。"""
-        return await _call(ctx, "plan_schema", {"version_id": version_id})
-
-    @agent.tool
-    async def preview_plan(ctx: RunContext[AssistantDeps], version_id: str, plan: dict) -> dict:
-        """解析并预览一个草案；返回维度、样本数、告警与阻塞。不会提交。"""
-        return await _call(ctx, "preview_plan", {"version_id": version_id, "plan": plan})
-
-    @agent.tool
     async def validate_custom_code(
-        ctx: RunContext[AssistantDeps], kind: str, source: str, output_names: list[str] | None = None
+        ctx: RunContext[AssistantDeps],
+        kind: str,
+        source: str,
+        output_names: list[str] | None = None,
+        version_id: str | None = None,
     ) -> dict:
-        """静态校验并试跑一小段自定义特征/变换代码。"""
-        return await _call(ctx, "validate_custom_code", {"kind": kind, "source": source, "output_names": output_names})
+        """静态检查并在真实窗口上试跑自定义特征/变换代码；返回输出样例与告警。"""
+        return await _call(
+            ctx,
+            "validate_custom_code",
+            {"kind": kind, "source": source, "output_names": output_names, "version_id": version_id},
+        )
 
     @agent.tool
     async def propose_plan_patch(
         ctx: RunContext[AssistantDeps],
-        version_id: str,
-        plan: dict,
         patch: list[dict],
         notes: list[str] | None = None,
     ) -> dict:
-        """按点路径修改草案并校验；只提案，不提交。"""
-        return await _call(ctx, "propose_plan_patch", {"version_id": version_id, "plan": plan, "patch": patch, "notes": notes})
+        """在用户当前草稿上按点路径做局部修改并校验；返回改动清单与预览。"""
+        return await _call(ctx, "propose_plan_patch", {"patch": patch, "notes": notes})
 
     @agent.tool
     async def propose_custom_code(
@@ -207,7 +313,7 @@ def build_agent(config: AssistantConfig) -> Agent[AssistantDeps, str]:
         output_names: list[str] | None = None,
         notes: list[str] | None = None,
     ) -> dict:
-        """提交自定义代码提案；应用与提交仍由用户完成。"""
+        """提交自定义代码提案（已通过校验）；应用与提交仍由用户完成。"""
         return await _call(
             ctx,
             "propose_custom_code",
@@ -263,7 +369,7 @@ def scripted_model() -> FunctionModel:
             ]
         )
 
-    def stream_function(messages: Sequence[Any], info) -> Any:
+    def stream_function(messages: Sequence[Any], info: Any) -> Any:
         async def generate():
             response = reply(messages, info)
             for index, part in enumerate(response.parts):
@@ -312,9 +418,11 @@ def _scope(instructions: str | None) -> dict[str, str]:
             ("dataset_version_id", "当前数据集版本: "),
             ("job_id", "当前训练任务: "),
             ("upload_id", "当前上传会话: "),
+            ("step", "当前向导步骤: "),
         ):
             if line.startswith(label):
-                scope[key] = line[len(label) :].strip()
+                value = line[len(label) :].strip()
+                scope[key] = value.split("（")[0]
     return scope
 
 
@@ -335,16 +443,39 @@ def _plan(prompt: str, scope: dict[str, str], calls: list[str], payload: dict) -
         return [("propose_next_experiment", {"job_id": job})]
     if job and any(word in prompt for word in ("结果", "评估", "指标", "诊断", "误判", "召回")):
         return [("job_card", {"job_id": job})]
+    if dataset and any(word in prompt for word in ("写", "代码", "特征函数")):
+        return [("propose_custom_code", _code_call(prompt, dataset))]
+    if dataset and any(word in prompt for word in ("参数", "超参数", "搜索空间", "搜索")):
+        return [("propose_plan_patch", {"patch": [{"path": "model.search.mode", "value": "random"}, {"path": "model.search.budget", "value": 8}]})]
     if dataset and any(word in prompt for word in ("建议", "方案", "训练配置", "怎么训练", "模型选择")):
         task = "multilabel" if "复合" in prompt else "single"
         return [("suggest_training_plan", {"version_id": dataset, "task_type": task})]
     if dataset and any(word in prompt for word in ("能力", "能做什么", "支持", "可用", "能不能")):
-        return [("dataset_capabilities", {"version_id": dataset})]
+        return [("dataset_summary", {"version_id": dataset})]
     if dataset:
         return [("dataset_card", {"version_id": dataset})]
     if any(word in prompt for word in ("任务", "运行", "实验")):
         return [("list_jobs", {})]
     return [("list_datasets", {})]
+
+
+def _code_call(prompt: str, version_id: str) -> dict:
+    """A tiny, valid custom feature the mock can defend; a real model would tailor it."""
+    return {
+        "kind": "feature",
+        "target": "feature:custom",
+        "version_id": version_id,
+        "output_names": ["rms", "kurtosis"],
+        "source": (
+            "def extract(x, fs, meta):\n"
+            "    values = np.asarray(x, dtype=np.float64)\n"
+            "    centered = values - np.mean(values, axis=0)\n"
+            "    std = np.std(values, axis=0)\n"
+            "    rms = float(np.sqrt(np.mean(values ** 2)))\n"
+            "    kurt = float(np.mean((centered / np.where(std > 1e-9, std, 1.0)) ** 4))\n"
+            "    return {'rms': rms, 'kurtosis': kurt}\n"
+        ),
+    }
 
 
 def _import_call(upload_id: str, payload: dict) -> tuple[str, dict] | None:
@@ -421,7 +552,8 @@ def _summary(messages: Sequence[Any]) -> Iterator[str]:
 def _describe(name: str, payload: dict) -> str:
     if not payload.get("ok", True):
         error = payload.get("error") or {}
-        return f"（离线模拟）{name} 调用失败：{error.get('message', '未知错误')}。"
+        hint = error.get("hint")
+        return f"（离线模拟）{name} 调用失败：{error.get('message', '未知错误')}。" + (f"提示：{hint}" if hint else "")
     data = payload.get("data") or payload
     if name == "dataset_card":
         shape = data.get("shape") or {}
@@ -438,10 +570,10 @@ def _describe(name: str, payload: dict) -> str:
             f"（离线模拟）任务状态 {data.get('status')}，{headline.get('label')} = {headline.get('value')}，"
             f"共 {len(data.get('diagnostics') or [])} 条诊断。"
         )
-    if name == "dataset_capabilities":
-        modes = [item["id"] for item in data.get("feature_modes") or [] if item["available"]]
-        splits = [item["id"] for item in data.get("split_strategies") or [] if item["available"]]
-        return f"（离线模拟）可用特征模式：{'、'.join(modes) or '无'}；可用切分：{'、'.join(splits) or '无'}。"
+    if name == "dataset_summary":
+        families = [item["id"] for item in data.get("families") or [] if item.get("available")]
+        splits = [item["id"] for item in data.get("splits") or [] if item.get("available")]
+        return f"（离线模拟）可用特征族：{'、'.join(families) or '无'}；可用切分：{'、'.join(splits) or '无'}。"
     if name == "propose_next_experiment":
         changes = data.get("changes") or []
         if not changes:
@@ -450,7 +582,18 @@ def _describe(name: str, payload: dict) -> str:
         return f"（离线模拟）下一轮建议：{parts}。"
     if name == "suggest_training_plan":
         plan = data.get("plan") or {}
-        return f"（离线模拟）建议方案：{plan.get('feature_mode')} 特征 + {plan.get('model_id') or plan.get('multi_model')}。"
+        return (
+            f"（离线模拟）建议方案：{plan.get('representation', {}).get('features', {}).get('family')} 特征 + "
+            f"{plan.get('model', {}).get('model_id')}，共 {len(data.get('changes') or [])} 处与当前草稿不同。"
+        )
+    if name == "propose_plan_patch":
+        changes = data.get("changes") or []
+        preview = data.get("preview") or {}
+        parts = "；".join(f"{item['path']} → {item['to']}" for item in changes[:4])
+        return f"（离线模拟）已修改 {len(changes)} 处：{parts}；维度 {preview.get('dimension')}。"
+    if name == "propose_custom_code":
+        sample = data.get("sample") or {}
+        return f"（离线模拟）代码通过校验，样例输出：{json.dumps(sample, ensure_ascii=False)[:80]}。"
     if name == "import_probe":
         files = data.get("files") or []
         columns = files[0].get("columns") if files else []

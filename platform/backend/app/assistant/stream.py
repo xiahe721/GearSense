@@ -22,7 +22,13 @@ from pydantic_ai.messages import (
 from app.assistant.agent import AssistantDeps, usage_limits
 
 #: tools whose successful result is a proposal the UI can render and apply
-PROPOSAL_TOOLS = {"propose_import_mapping", "suggest_training_plan", "propose_next_experiment"}
+PROPOSAL_TOOLS = {
+    "propose_import_mapping",
+    "suggest_training_plan",
+    "propose_next_experiment",
+    "propose_plan_patch",
+    "propose_custom_code",
+}
 
 
 def event(name: str, payload: dict[str, Any]) -> str:
@@ -51,7 +57,9 @@ async def turn(agent, deps: AssistantDeps, message: str) -> AsyncIterator[str]:
                 "dataset_version_id": deps.dataset_version_id,
                 "job_id": deps.job_id,
                 "upload_id": deps.upload_id,
-            }
+                "step": deps.step,
+            },
+            "draft_rev": deps.draft_rev,
         },
     )
     try:
@@ -71,6 +79,7 @@ async def turn(agent, deps: AssistantDeps, message: str) -> AsyncIterator[str]:
                             "name": item.part.tool_name,
                             "ok": ok,
                             "error": (payload.get("error") or {}).get("message") if not ok else None,
+                            "hint": (payload.get("error") or {}).get("hint") if not ok else None,
                         },
                     )
                     if ok and item.part.tool_name in PROPOSAL_TOOLS:

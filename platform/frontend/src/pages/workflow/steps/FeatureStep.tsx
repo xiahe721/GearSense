@@ -7,6 +7,7 @@ import { CodeField } from "../controls/CodeField";
 import { Notice } from "../../../components/Notice";
 import { request } from "../../../api/client";
 import { channelRoleLabel } from "../../../app/formatters";
+import { useAssistantAsk } from "../../../features/assistant/store";
 
 export function FeatureStep({
   schema,
@@ -17,6 +18,7 @@ export function FeatureStep({
   plan: Plan;
   update: (mutator: (draft: Plan) => void) => void;
 }) {
+  const ask = useAssistantAsk();
   const features = plan.representation.features;
   const [outputNames, setOutputNames] = useState((features?.custom?.output_names ?? []).join(", "));
   const [codeStatus, setCodeStatus] = useState("");
@@ -92,6 +94,14 @@ export function FeatureStep({
               }}
             >
               校验代码
+            </mdui-button>
+            <mdui-button
+              variant="text"
+              onClick={() =>
+                ask("写一个自定义特征 extract(x, fs, meta)：2–4 个有物理意义的指标，先用真实窗口校验，再给我可应用的提案。")
+              }
+            >
+              让助手写
             </mdui-button>
             {codeStatus && <span className="muted">{codeStatus}</span>}
           </div>

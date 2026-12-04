@@ -243,7 +243,7 @@ export type DatasetInsights = {
     task_type: string;
     classes: Array<{ id: string; name: string; segments: number; share: number }>;
   };
-  splits: { train: number; gap: number; test: number };
+  splits: { train: number; gap: number; validation: number; test: number };
   channels: Array<{ name?: string; role?: string; unit?: string }>;
   quality: { status: "ok" | "warning" | "error"; issues: Insight[] };
 };
@@ -334,59 +334,169 @@ export type ImportProposal = {
   };
   notes: string[];
 };
+export type PlanV2 = {
+  schema_version: 2;
+  dataset_version_id: string;
+  name: string;
+  dataset_scope: {
+    class_filter: string[];
+    group_filter: string[];
+    metadata_filter: Record<string, string>;
+  };
+  task: { type: "single" | "multilabel" };
+  representation: {
+    kind: "features" | "scalogram";
+    features?: {
+      family: "manual" | "compound" | "custom";
+      channels: number[];
+      groups: Array<{
+        id: string;
+        enabled: boolean;
+        channels: number[];
+        features: string[];
+        params: Record<string, unknown>;
+      }>;
+      custom?: {
+        language: "python";
+        api_version: 1;
+        source: string;
+        output_names: string[];
+        sha256: string | null;
+      } | null;
+    } | null;
+    scalogram?: {
+      channels: number[];
+      wavelet: string;
+      n_scales: number;
+      f_lo_hz: number;
+      f_hi_hz: number | null;
+      t_bins: number;
+    } | null;
+  };
+  preprocessing: {
+    steps: Array<{
+      op: string;
+      enabled: boolean;
+      scope: string;
+      channels: string;
+      selected_channels: number[];
+      params: Record<string, unknown>;
+      custom?: {
+        language: "python";
+        api_version: 1;
+        source: string;
+        sha256: string | null;
+      } | null;
+    }>;
+  };
+  split: {
+    strategy: string;
+    ratios: Record<string, number>;
+    gap_windows: number;
+    cv_folds: number;
+    seed: number;
+  };
+  model: {
+    model_id: string;
+    params: Record<string, unknown>;
+    search: {
+      mode: "none" | "grid" | "random";
+      budget: number;
+      metric: string;
+      space: Record<string, unknown[]>;
+    };
+  };
+  seed: number;
+};
+
+export type PlanIssue = {
+  code: string;
+  severity: "warning" | "error";
+  step: string;
+  message: string;
+  hint?: string | null;
+};
+
+export type PlanPreview = {
+  route: string;
+  dimension: number;
+  window: number;
+  counts: {
+    train: number;
+    validation: number;
+    test: number;
+    gap: number;
+    files: number;
+    groups: number;
+  };
+  warnings: PlanIssue[];
+  blockers: PlanIssue[];
+  estimate: { fit_seconds: number; search_fits: number; dimension: number; windows: number };
+  [key: string]: unknown;
+};
+
+export type PlanChange = {
+  path: string;
+  from?: unknown;
+  to?: unknown;
+};
+
 export type TrainingPlanProposal = {
   kind: "training_plan";
+  base_rev?: string | null;
   source_job_id?: string;
   name?: string;
   dataset: { version_id: string; segments: number; files: number; classes: number };
-  changes?: Array<{ code: string; field: string; value: string; reason: string }>;
-  plan: {
-    dataset_version_id: string;
-    task_type: "single" | "multilabel";
-    feature_mode: string;
-    feature_groups: string[];
-    model_id: string;
-    multi_model: string;
-    preprocessing: string;
-    split_strategy: string;
-    tune_thresholds: boolean;
-    channels: number[];
-    epochs: number;
-    sample_limit: number;
-    batch_size: number;
-    seed: number;
-  };
+  plan: PlanV2;
   route: string;
   feature_mode: { id: string; label: string; dimension: number | null };
   model: { id: string; label: string };
   split: { id: string; label: string };
-  requirements: string[];
+  changes?: PlanChange[];
+  requirements?: string[];
   notes: string[];
   blocked: string[];
 };
+
 export type CustomCodeProposal = {
   kind: "custom_code";
   target: string;
+  base_rev?: string | null;
   code_kind: "feature" | "transform";
   source: string;
   output_names: string[];
+  sample?: Record<string, number> | null;
+  shape?: number[] | null;
+  origin?: string | null;
+  warnings?: string[];
   notes: string[];
 };
 
 export type PlanPatchProposal = {
   kind: "plan_patch";
   target?: string;
-  patch?: Array<{ op: string; path: string; value?: unknown }>;
-  plan?: Record<string, any>;
-  preview?: Record<string, any>;
+  base_rev?: string | null;
+  patch: Array<{ path: string; value: unknown }>;
+  changes: PlanChange[];
+  plan: PlanV2;
+  preview?: PlanPreview;
   notes: string[];
 };
 
 export type Proposal = ImportProposal | TrainingPlanProposal | CustomCodeProposal | PlanPatchProposal;
 export type AssistantEvent =
-  | { type: "start"; scope: { dataset_version_id: string | null; job_id: string | null; upload_id: string | null } }
+  | {
+      type: "start";
+      scope: {
+        dataset_version_id: string | null;
+        job_id: string | null;
+        upload_id: string | null;
+        step: string | null;
+      };
+      draft_rev: string | null;
+    }
   | { type: "tool_call"; name: string; arguments: Record<string, unknown> }
-  | { type: "tool_result"; name: string; ok: boolean; error: string | null }
+  | { type: "tool_result"; name: string; ok: boolean; error: string | null; hint: string | null }
   | { type: "text"; delta: string }
   | { type: "proposal"; proposal: Proposal }
   | { type: "done"; message: string; tools: Array<{ name: string; ok: boolean | null }> }
@@ -395,7 +505,15 @@ export function assistantStatus() {
   return request<AssistantStatus>("/api/v1/assistant/status");
 }
 export async function streamAssistantMessage(
-  payload: { message: string; dataset_version_id?: string; job_id?: string; upload_id?: string },
+  payload: {
+    message: string;
+    dataset_version_id?: string;
+    job_id?: string;
+    upload_id?: string;
+    step?: string;
+    plan_draft?: Record<string, unknown>;
+    draft_rev?: string;
+  },
   onEvent: (event: AssistantEvent) => void,
   signal?: AbortSignal,
 ) {

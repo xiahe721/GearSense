@@ -94,20 +94,44 @@ wizard; the user still submits through the normal `complete` endpoint. A failed
 dry run comes back as a tool error with its code, which the model can correct
 against.
 
-The training copilot uses `suggest_training_plan`, which turns the dataset's
-capabilities into a `TrainingPlan` proposal with the evidence behind it (feature
-mode and dimension, model label, split label, blocked options). The proposal is
-streamed as a `proposal` event, rendered as a card, and applied to the existing
-training form; submitting still goes through the normal workflow and job
-endpoints. The assistant picks only from what `capabilities` reports available,
-so it cannot suggest a mode the dataset does not support.
+The training copilot works on the wizard's own `PlanV2` draft. The browser sends
+`step`, `plan_draft` (≤64 KB) and `draft_rev` with each message; the server keeps
+the draft in the tool context, so `propose_plan_patch` takes only a dot-path
+patch and can never rewrite fields the model did not name. The draft is compared
+before and after to produce a `changes` list (`path`, `from`, `to`), and the
+result is resolved before it is returned: a patch that would block training is
+rejected with the blocker code, its step, and a hint.
 
-`propose_next_experiment` closes the loop: it starts from a finished job's own
-config, asks `app/insights/next.py` which changes the diagnostics justify
-(another model family, holding out whole files, wider features), validates the
-result through the same plan check the job API uses, and returns it with a
-`changes` list naming each field and the reason. Applying it opens the training
-form pre-filled; nothing is queued.
+`suggest_training_plan` remains the "whole configuration" entry: it builds a
+complete plan from the dataset schema and, when a draft exists, reports the
+field-level diff instead of silently overwriting. Both kinds are streamed as a
+`proposal` event and applied only after the user clicks; applying a plan or a
+patch rewrites the draft, and the wizard's preview then decides whether to jump
+to the blocking step.
+
+`dataset_summary` is the compact v2 capability view (tasks, families, models,
+splits, limits, custom-code flag). The full per-widget metadata stays in
+`plan_schema`.
+
+Custom code: `validate_custom_code` runs the snippet in the sandbox on a real
+window from the dataset (falling back to a synthetic window and saying so), and
+returns the sample output plus `origin`. `propose_custom_code` wraps it as a
+proposal; the wizard applies it to the custom feature family or the custom
+preprocessing op. The guard allows numpy functions, `np.fft` / `np.linalg`,
+array methods, and read-only shape attributes; a rejected snippet comes back with
+the allowed API in its hint, so a model can fix it in one retry.
+
+Model search: the resolver validates the search space before training — keys must
+be parameters of the selected model, values must be same-typed lists, and a grid
+budget cannot exceed the number of combinations (`SEARCH_SPACE_INVALID` with the
+tunable parameters in the hint).
+
+Tool errors carry `code`, `message`, `hint`, and sometimes `details`, and the API
+returns `hint` on domain errors too. The system prompt describes the pipeline
+order, the split/leakage rules, the custom-code API, and the known data traps
+(HUST `fs` is shaft frequency at 51,200 Hz with `ru`/`ru_raw` run-up data;
+MCC5 `raw`/`normalized` are compound descriptors; A6 DAQ is tab-separated with
+torque on channel 5), because a fresh model has no other source for them.
 
 This is still a spike: no sessions, no stored proposals, and no writes.
 

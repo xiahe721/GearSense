@@ -6,6 +6,8 @@ import { MduiSegmented } from "../controls/MduiSegmented";
 import { MduiSwitch } from "../controls/MduiSwitch";
 import { Notice } from "../../../components/Notice";
 import { MduiSelect } from "../../../components/MduiSelect";
+import type { PlanPreview } from "../planTypes";
+import { useAssistantAsk } from "../../../features/assistant/store";
 
 function allowedModels(plan: Plan): string[] {
   if (plan.representation.kind === "scalogram") return ["cnn_wavelet"];
@@ -16,12 +18,15 @@ function allowedModels(plan: Plan): string[] {
 export function ModelStep({
   schema,
   plan,
+  preview,
   update,
 }: {
   schema: PlanSchema;
   plan: Plan;
+  preview?: PlanPreview | null;
   update: (mutator: (draft: Plan) => void) => void;
 }) {
+  const ask = useAssistantAsk();
   const allowed = allowedModels(plan);
   const modelDefs = Array.from(
     new Map(schema.models.filter((item) => allowed.includes(item.id)).map((item) => [item.id, item])).values(),
@@ -115,6 +120,21 @@ export function ModelStep({
               }
             }}
           />
+          <div className="inline-controls">
+            <mdui-button
+              variant="text"
+              onClick={() =>
+                ask(`帮 ${plan.model.model_id} 写一个搜索空间：只选该模型可调参数，预算不超过 12，先看 plan_schema，再给我一个 patch 提案。`)
+              }
+            >
+              让助手写搜索空间
+            </mdui-button>
+            {preview?.estimate && (
+              <span className="muted">
+                预计拟合 {preview.estimate.search_fits} 次 · 约 {preview.estimate.fit_seconds}s
+              </span>
+            )}
+          </div>
           <Notice tone="info">搜索会增加拟合次数和耗时；预算已在上面显示，提交时不会再次确认。</Notice>
         </>
       )}

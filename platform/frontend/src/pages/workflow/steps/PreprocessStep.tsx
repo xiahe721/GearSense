@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Plan, PlanSchema, PreprocessOp } from "../planTypes";
 import { ParamField } from "../controls/ParamField";
 import { CodeField } from "../controls/CodeField";
+import { useAssistantAsk } from "../../../features/assistant/store";
 import { MduiSwitch } from "../controls/MduiSwitch";
 import { MduiSelect } from "../../../components/MduiSelect";
 import { Notice } from "../../../components/Notice";
@@ -23,6 +24,7 @@ export function PreprocessStep({
 }) {
   const [preview, setPreview] = useState<{ original: number[]; processed: number[]; steps: string[] } | null>(null);
   const [message, setMessage] = useState("");
+  const ask = useAssistantAsk();
   const steps = plan.preprocessing.steps;
 
   function add(opId: string) {
@@ -166,6 +168,14 @@ export function PreprocessStep({
                         if (draft.preprocessing.steps[index].custom) draft.preprocessing.steps[index].custom!.source = value;
                       })}
                     />
+                    <mdui-button
+                      variant="text"
+                      onClick={() =>
+                        ask("写一个自定义预处理变换 transform(x, fs, meta)，保持形状不变；先用真实窗口校验，再给我可应用的提案。")
+                      }
+                    >
+                      让助手写
+                    </mdui-button>
                     </div>
                   )}
                   </div>

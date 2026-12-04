@@ -49,3 +49,31 @@ The scalogram route supports two CWT engines. `pywt` is the compatibility path: 
 ## Limits
 
 Defaults: 20,000 features, 200,000 training windows, 64 channels, 2s trim, 3s/512MB custom code. They are enforced by the resolver, not by the browser.
+
+## Assistant and the draft
+
+The wizard publishes its current `PlanV2`, the active step, and a revision hash
+with each assistant message (`step`, `plan_draft`, `draft_rev`, ≤64 KB). The
+server attaches that draft to the tool context:
+
+- `propose_plan_patch` accepts only `[{path, value}]` and mutates the request's
+  draft, not a copy the model reconstructed. Allowed roots are `name`, `seed`,
+  `dataset_scope`, `task`, `representation`, `preprocessing`, `split`, `model`.
+  The candidate is resolved before returning; blockers come back with their code
+  and the step that owns them. The response includes `changes` computed by
+  diffing the draft, and `base_rev`.
+- `preview_plan` without a `plan` previews the request's draft.
+- `suggest_training_plan` builds a whole plan and reports its diff against the
+  draft, so applying it never silently discards edits the user made.
+- `validate_custom_code` runs on a real window from the dataset when one is
+  available and reports `origin`; `propose_custom_code` returns the validated
+  snippet plus a sample of its output.
+
+Applying a proposal rewrites the draft, then the normal preview decides: if a
+blocker appears, the wizard jumps to `blocker.step`. The assistant never submits.
+
+The system prompt owns the background a fresh model needs: pipeline order,
+split/leakage rules, the custom-code API surface, and known dataset traps
+(HUST `fs` is shaft frequency not sampling rate, run-up data must be excluded,
+MCC5 `raw`/`normalized` are compound descriptors, A6 DAQ layout).
+

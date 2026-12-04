@@ -7,11 +7,13 @@ import type {
   Proposal,
   TrainingPlanProposal,
 } from "./api/client";
-import { ASSISTANT_PAGES, nav, routeToPage } from "./app/navigation";
+import { ASSISTANT_HIDDEN_PAGES, nav, routeToPage, stepSuggestions } from "./app/navigation";
 import type { Page } from "./app/navigation";
 import { useSession } from "./app/useSession";
 import { applyAppearance, readAppearance } from "./appearance";
 import { AssistantPanel } from "./features/assistant/AssistantPanel";
+import { AssistantProvider } from "./features/assistant/store";
+import type { Plan } from "./pages/workflow/planTypes";
 import { AdminPage } from "./pages/admin/AdminPage";
 import { DashboardPage } from "./pages/dashboard/DashboardPage";
 import { DatasetsPage } from "./pages/datasets/DatasetsPage";
@@ -48,6 +50,8 @@ function App() {
     useState<CustomCodeProposal | null>(null);
   const [assistantPatch, setAssistantPatch] =
     useState<PlanPatchProposal | null>(null);
+  const [assistantStep, setAssistantStep] = useState<string | undefined>(undefined);
+  const [assistantDraft, setAssistantDraft] = useState<Plan | null>(null);
   const clearProposal = useCallback(() => setAssistantProposal(null), []);
   const clearPlan = useCallback(() => setAssistantPlan(null), []);
   const routePage = routeToPage(location.pathname);
@@ -62,9 +66,7 @@ function App() {
   const assistantParams = new URLSearchParams(location.search);
   const assistantDataset = assistantParams.get("dataset") ?? undefined;
   const assistantJob = assistantParams.get("job") ?? undefined;
-  const assistantVisible =
-    ASSISTANT_PAGES.has(page) ||
-    (page === "dataset-import" && Boolean(assistantUpload));
+  const assistantVisible = !ASSISTANT_HIDDEN_PAGES.has(page);
   const applyProposal = useCallback(
     (proposal: Proposal) => {
       if (proposal.kind === "import_mapping") {
@@ -91,16 +93,27 @@ function App() {
     [navigate, page],
   );
 
+  const applyKinds: Proposal["kind"][] =
+    page === "dataset-import"
+      ? ["import_mapping"]
+      : page === "workflow"
+        ? ["plan_patch", "custom_code", "training_plan"]
+        : page === "jobs"
+          ? ["training_plan"]
+          : [];
+
   const assistantSuggestions =
     page === "dataset-import"
       ? ["帮我推断字段映射", "哪些列适合作为通道？"]
-      : page === "jobs"
-        ? assistantJob
-          ? ["这次结果为什么不好？", "下一轮该怎么改？"]
-          : ["有哪些数据集？"]
-        : assistantDataset
-          ? ["这个数据集的质量有什么问题？", "它能做什么？", "推荐一个训练配置"]
-          : ["有哪些数据集？"];
+      : page === "workflow"
+        ? stepSuggestions(assistantStep)
+        : page === "jobs"
+          ? assistantJob
+            ? ["这次结果为什么不好？", "下一轮该怎么改？"]
+            : ["有哪些数据集？"]
+          : assistantDataset
+            ? ["这个数据集的质量有什么问题？", "它能做什么？", "推荐一个训练配置"]
+            : ["有哪些数据集？"];
   useEffect(() => {
     applyAppearance(appearance.theme, appearance.colorId);
   }, [appearance]);
@@ -275,6 +288,10 @@ function App() {
             onSubmitted={() => setPage("jobs")}
             appliedPlan={assistantPlan}
             onPlanApplied={clearPlan}
+            onAssistantContext={(context) => {
+              setAssistantStep(context.step);
+              setAssistantDraft(context.plan);
+            }}
             appliedCode={assistantCode}
             onCodeApplied={() => setAssistantCode(null)}
             appliedPatch={assistantPatch}
@@ -306,26 +323,19 @@ function App() {
         dataset: assistantDataset,
         job: assistantJob,
         upload: assistantUpload ?? undefined,
+        step: page === "workflow" ? assistantStep : undefined,
       }}
+      draft={page === "workflow" ? assistantDraft : null}
       suggestions={assistantSuggestions}
-      onApplyProposal={
-        page === "dataset-import" || page === "workflow" || page === "jobs"
-          ? applyProposal
-          : undefined
-      }
-      applyProposalKind={
-        page === "dataset-import"
-          ? "import_mapping"
-          : page === "workflow" || page === "jobs"
-            ? "training_plan"
-            : undefined
-      }
+      onApplyProposal={applyKinds.length ? applyProposal : undefined}
+      applyProposalKinds={applyKinds}
     />
   ) : undefined;
 
   return (
-    <AppShell
-      user={currentUser}
+    <AssistantProvider>
+      <AppShell
+        user={currentUser}
       page={page}
       pageTitle={pageTitle}
       appearance={appearance}
@@ -348,8 +358,9 @@ function App() {
       onCloseDrawer={() => setDrawerOpen(false)}
       onToggleCollapse={() => setDrawerCollapsed((collapsed) => !collapsed)}
     >
-      {renderPage()}
-    </AppShell>
+        {renderPage()}
+      </AppShell>
+    </AssistantProvider>
   );
 }
 

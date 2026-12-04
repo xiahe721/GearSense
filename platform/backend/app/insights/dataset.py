@@ -41,11 +41,11 @@ def _recorded_classes(overview: Mapping[str, Any]) -> list[dict]:
 def _split_counts(summary: Mapping[str, Any] | None, overview: Mapping[str, Any]) -> tuple[dict, bool]:
     if summary is not None:
         counts = {str(item["name"]): int(item["count"]) for item in summary.get("splits") or []}
-        return {key: counts.get(key, 0) for key in ("train", "gap", "test")}, True
+        return {key: counts.get(key, 0) for key in ("train", "gap", "validation", "test")}, True
     recorded = overview.get("split")
     if isinstance(recorded, Mapping):
-        return {key: int(recorded.get(key) or 0) for key in ("train", "gap", "test")}, True
-    return {key: 0 for key in ("train", "gap", "test")}, False
+        return {key: int(recorded.get(key) or 0) for key in ("train", "gap", "validation", "test")}, True
+    return {key: 0 for key in ("train", "gap", "validation", "test")}, False
 
 
 def quality(
@@ -136,15 +136,19 @@ def dataset_card(manifest: Mapping[str, Any], *, summary: Mapping[str, Any] | No
     overview = _overview(manifest)
     recorded = {entry["id"]: entry["name"] for entry in _recorded_classes(overview)}
     if summary is not None:
+        # The segment summary has carried both shapes over time: class rows with
+        # {"id","name","segments"} and older {"name","count"} rows.
         classes = [
             {
-                "id": str(item["name"]),
-                "name": recorded.get(str(item["name"]), str(item["name"])),
-                "segments": int(item["count"]),
+                "id": str(item.get("id") or item.get("name") or "unknown"),
+                "name": recorded.get(
+                    str(item.get("id") or item.get("name")), str(item.get("name") or item.get("id") or "unknown")
+                ),
+                "segments": int(item.get("segments", item.get("count", 0)) or 0),
             }
             for item in summary.get("classes") or []
         ]
-        segments = int(summary.get("total") or 0)
+        segments = int(summary.get("total") or sum(entry["segments"] for entry in classes))
     else:
         classes = _recorded_classes(overview)
         segments = int(overview.get("segment_count") or 0)

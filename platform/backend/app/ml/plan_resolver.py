@@ -179,6 +179,85 @@ def _blocker(code: str, message: str, *, step: str = "plan", hint: str | None = 
     return {"code": code, "severity": "error", "step": step, "message": message, "hint": hint}
 
 
+def _validate_search_space(plan: PlanV2, model_params: dict[str, Any], representation: str = "features") -> None:
+    """Reject search spaces sklearn would refuse at fit time.
+
+    Keys must be tunable parameters of the selected model, values must be
+    non-empty lists of the right type, and the declared budget must not exceed
+    what the space can produce.
+    """
+    search = plan.model.search
+    if search.mode == "none":
+        return
+    if representation == "scalogram":
+        raise DomainError(
+            422,
+            "CNN 路线不支持超参数搜索；请把搜索模式设为 none",
+            code="SEARCH_NOT_SUPPORTED",
+            hint="CNN 的训练参数在 scalogram 表征里直接设置，不使用 model.search",
+            field="model.search",
+        )
+    if not search.space:
+        raise DomainError(
+            422,
+            "启用超参数搜索时必须提供搜索空间",
+            code="SEARCH_SPACE_REQUIRED",
+            hint='搜索空间是 {"参数名": [候选值…]}，例如 {"n_estimators": [200, 400]}',
+            field="model.search.space",
+        )
+    unknown = [key for key in search.space if key not in model_params]
+    if unknown:
+        raise DomainError(
+            422,
+            f"搜索空间包含未知参数: {'、'.join(unknown)}",
+            code="SEARCH_SPACE_INVALID",
+            hint=f"该模型可调参数：{'、'.join(sorted(model_params))}",
+            field="model.search.space",
+        )
+    for key, values in search.space.items():
+        if not isinstance(values, list) or not values:
+            raise DomainError(
+                422,
+                f"搜索空间 {key} 必须是至少一个候选值的列表",
+                code="SEARCH_SPACE_INVALID",
+                hint=f'例如 "{key}": [{model_params[key]!r}]',
+                field=f"model.search.space.{key}",
+            )
+        base = model_params[key]
+        for value in values:
+            if not _same_kind(base, value):
+                raise DomainError(
+                    422,
+                    f"搜索空间 {key} 的候选值类型与默认值不一致",
+                    code="SEARCH_SPACE_INVALID",
+                    hint=f"默认值是 {base!r}（{type(base).__name__}），候选值必须同类型",
+                    field=f"model.search.space.{key}",
+                )
+    size = 1
+    for values in search.space.values():
+        size *= max(1, len(values))
+    if search.mode == "grid" and search.budget > size:
+        raise DomainError(
+            422,
+            f"网格搜索预算 {search.budget} 超过组合数 {size}",
+            code="SEARCH_SPACE_INVALID",
+            hint=f"把 budget 设为 {size} 或更小；候选组合总数为 {size}",
+            field="model.search.budget",
+        )
+
+
+def _same_kind(base: Any, value: Any) -> bool:
+    if base is None:
+        return value is None
+    if isinstance(base, bool):
+        return isinstance(value, bool)
+    if isinstance(base, int):
+        return isinstance(value, int) and not isinstance(value, bool)
+    if isinstance(base, float):
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return isinstance(value, type(base))
+
+
 def _warning(code: str, message: str, *, step: str = "plan", hint: str | None = None) -> dict[str, Any]:
     return {"code": code, "severity": "warning", "step": step, "message": message, "hint": hint}
 
@@ -271,8 +350,7 @@ def resolve_plan(
         )
     except ModelError as exc:
         raise DomainError(422, str(exc), code="MODEL_INVALID", field="model.model_id") from exc
-    if plan.model.search.mode != "none" and not plan.model.search.space:
-        raise DomainError(422, "启用超参数搜索时必须提供搜索空间", code="SEARCH_SPACE_REQUIRED", field="model.search.space")
+    _validate_search_space(plan, model_params, "scalogram" if scalogram is not None else "features")
 
     if plan.task.type == "multilabel" and plan.split.strategy == "random_grouped":
         raise DomainError(422, "复合故障多标签只支持文件内时间切分或整份来源文件隔离", code="SPLIT_INVALID", field="split.strategy")

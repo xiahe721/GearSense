@@ -17,7 +17,7 @@ from sqlalchemy.pool import StaticPool
 from app.assistant.agent import AssistantDeps, build_agent
 from app.assistant.config import AssistantConfig
 from app.assistant.stream import turn
-from app.assistant.tools import invoke
+from app.assistant.tools import ToolContext, invoke
 from app.db.models import DatasetVersion, Job, User
 from app.db.session import Base
 from app.errors import DomainError
@@ -368,6 +368,128 @@ class NextExperimentTests(AssistantTestCase):
         self.assertEqual(result["error"]["code"], "JOB_NOT_COMPLETED")
 
 
+class PlanDraftTests(AssistantTestCase):
+    def draft_for(self, version_id: str) -> dict:
+        result = invoke(self.user_id, "suggest_training_plan", {"version_id": version_id})
+        self.assertTrue(result["ok"], result)
+        return result["data"]["plan"]
+
+    def test_patch_needs_a_draft_and_says_so(self) -> None:
+        version_id = self.add_dataset(Path(tempfile.mkdtemp()))
+        result = invoke(self.user_id, "propose_plan_patch", {"patch": [{"path": "seed", "value": 1}]})
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"]["code"], "PLAN_DRAFT_MISSING")
+        self.assertTrue(result["error"]["hint"])
+        self.assertIn("suggest_training_plan", result["error"]["hint"])
+
+    def test_patch_applies_to_the_request_draft(self) -> None:
+        version_id = self.add_dataset(Path(tempfile.mkdtemp()))
+        draft = self.draft_for(version_id)
+        context = ToolContext(user_id=self.user_id, dataset_version_id=version_id, plan_draft=draft, draft_rev="rev-1")
+        result = invoke(
+            self.user_id,
+            "propose_plan_patch",
+            {"patch": [{"path": "model.params.n_estimators", "value": 300}, {"path": "seed", "value": 7}]},
+            context,
+        )
+        self.assertTrue(result["ok"], result)
+        proposal = result["data"]
+        self.assertEqual(proposal["base_rev"], "rev-1")
+        self.assertEqual(proposal["plan"]["model"]["params"]["n_estimators"], 300)
+        self.assertEqual(proposal["plan"]["seed"], 7)
+        paths = [item["path"] for item in proposal["changes"]]
+        self.assertIn("model.params.n_estimators", paths)
+        self.assertIn("seed", paths)
+        self.assertGreaterEqual(proposal["preview"]["counts"]["train"], 1)
+
+    def test_patch_rejects_unknown_roots(self) -> None:
+        version_id = self.add_dataset(Path(tempfile.mkdtemp()))
+        draft = self.draft_for(version_id)
+        context = ToolContext(user_id=self.user_id, dataset_version_id=version_id, plan_draft=draft)
+        result = invoke(self.user_id, "propose_plan_patch", {"patch": [{"path": "schema_version", "value": 1}]}, context)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"]["code"], "PATCH_PATH_INVALID")
+        self.assertIn("schema_version", result["error"]["hint"])
+
+    def test_failures_come_back_with_an_actionable_hint(self) -> None:
+        version_id = self.add_dataset(Path(tempfile.mkdtemp()))
+        draft = self.draft_for(version_id)
+        context = ToolContext(user_id=self.user_id, dataset_version_id=version_id, plan_draft=draft)
+        result = invoke(
+            self.user_id,
+            "propose_plan_patch",
+            {"patch": [{"path": "dataset_scope.class_filter", "value": ["missing-class"]}]},
+            context,
+        )
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"]["code"], "NO_TRAINABLE_ROWS")
+        self.assertIn("过滤", result["error"]["hint"])
+
+    def test_search_space_is_validated_before_training(self) -> None:
+        version_id = self.add_dataset(Path(tempfile.mkdtemp()))
+        draft = self.draft_for(version_id)
+        context = ToolContext(user_id=self.user_id, dataset_version_id=version_id, plan_draft=draft)
+        bad = invoke(
+            self.user_id,
+            "propose_plan_patch",
+            {"patch": [
+                {"path": "model.search.mode", "value": "grid"},
+                {"path": "model.search.space", "value": {"not_a_param": [1, 2]}},
+            ]},
+            context,
+        )
+        self.assertFalse(bad["ok"])
+        self.assertEqual(bad["error"]["code"], "SEARCH_SPACE_INVALID")
+        self.assertIn("n_estimators", bad["error"]["hint"])
+
+        good = invoke(
+            self.user_id,
+            "propose_plan_patch",
+            {"patch": [
+                {"path": "model.search.mode", "value": "grid"},
+                {"path": "model.search.space", "value": {"n_estimators": [100, 200]}},
+                {"path": "model.search.budget", "value": 2},
+            ]},
+            context,
+        )
+        self.assertTrue(good["ok"], good)
+        self.assertEqual(good["data"]["preview"]["estimate"]["search_fits"], 2)
+
+
+class CustomCodeTests(AssistantTestCase):
+    SOURCE = (
+        "def extract(x, fs, meta):\n"
+        "    values = np.asarray(x, dtype=np.float64)\n"
+        "    centered = values - np.mean(values, axis=0)\n"
+        "    std = np.std(values, axis=0)\n"
+        "    return {'rms': float(np.sqrt(np.mean(values ** 2))), "
+        "'kurt': float(np.mean((centered / np.where(std > 1e-9, std, 1.0)) ** 4))}\n"
+    )
+
+    def test_code_runs_on_a_real_window(self) -> None:
+        version_id = self.add_dataset(Path(tempfile.mkdtemp()))
+        result = invoke(
+            self.user_id,
+            "validate_custom_code",
+            {"kind": "feature", "source": self.SOURCE, "output_names": ["rms", "kurt"], "version_id": version_id},
+        )
+        self.assertTrue(result["ok"], result)
+        self.assertTrue(result["data"]["origin"].startswith(version_id))
+        self.assertEqual(set(result["data"]["sample"]), {"rms", "kurt"})
+
+    def test_code_proposal_carries_a_sample(self) -> None:
+        version_id = self.add_dataset(Path(tempfile.mkdtemp()))
+        result = invoke(
+            self.user_id,
+            "propose_custom_code",
+            {"kind": "feature", "target": "feature:custom", "source": self.SOURCE, "output_names": ["rms", "kurt"], "version_id": version_id},
+        )
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["data"]["kind"], "custom_code")
+        self.assertIn("rms", result["data"]["sample"])
+        self.assertTrue(result["data"]["origin"].startswith(version_id))
+
+
 class ScriptedAgentTests(AssistantTestCase):
     def test_agent_calls_the_dataset_tool_and_quotes_real_numbers(self) -> None:
         version_id = self.add_dataset(Path(tempfile.mkdtemp()))
@@ -388,7 +510,7 @@ class ScriptedAgentTests(AssistantTestCase):
             "它支持哪些特征模式？",
             deps=AssistantDeps(self.user_id, "researcher", dataset_version_id=version_id),
         )
-        self.assertIn("特征模式", capabilities.output)
+        self.assertIn("特征族", capabilities.output)
         listing = agent.run_sync("列出数据集", deps=AssistantDeps(self.user_id, "researcher"))
         self.assertIn("数据集版本", listing.output)
 
