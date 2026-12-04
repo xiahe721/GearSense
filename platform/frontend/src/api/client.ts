@@ -495,11 +495,22 @@ export type AssistantEvent =
       };
       draft_rev: string | null;
     }
-  | { type: "tool_call"; name: string; arguments: Record<string, unknown> }
-  | { type: "tool_result"; name: string; ok: boolean; error: string | null; hint: string | null }
+  | { type: "tool_call"; id?: string | null; name: string; arguments: Record<string, unknown> }
+  | {
+      type: "tool_result";
+      id?: string | null;
+      name: string;
+      ok: boolean;
+      error: string | null;
+      hint: string | null;
+    }
   | { type: "text"; delta: string }
   | { type: "proposal"; proposal: Proposal }
-  | { type: "done"; message: string; tools: Array<{ name: string; ok: boolean | null }> }
+  | {
+      type: "done";
+      message: string;
+      tools: Array<{ id?: string | null; name: string; ok: boolean | null; error?: string }>;
+    }
   | { type: "error"; code: string; message: string };
 export function assistantStatus() {
   return request<AssistantStatus>("/api/v1/assistant/status");

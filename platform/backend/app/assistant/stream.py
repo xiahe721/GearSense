@@ -66,16 +66,39 @@ async def turn(agent, deps: AssistantDeps, message: str) -> AsyncIterator[str]:
         async with agent.run_stream_events(message, deps=deps, usage_limits=usage_limits()) as stream:
             async for item in stream:
                 if isinstance(item, FunctionToolCallEvent):
-                    tools.append({"name": item.part.tool_name, "ok": None})
-                    yield event("tool_call", {"name": item.part.tool_name, "arguments": _tool_args(item.part)})
+                    call_id = getattr(item.part, "tool_call_id", None)
+                    tools.append({"id": call_id, "name": item.part.tool_name, "ok": None})
+                    yield event(
+                        "tool_call",
+                        {
+                            "id": call_id,
+                            "name": item.part.tool_name,
+                            "arguments": _tool_args(item.part),
+                        },
+                    )
                 elif isinstance(item, FunctionToolResultEvent):
                     payload = item.part.content if isinstance(item.part.content, dict) else {}
                     ok = bool(payload.get("ok", True))
-                    if tools and tools[-1]["name"] == item.part.tool_name:
-                        tools[-1]["ok"] = ok
+                    call_id = getattr(item.part, "tool_call_id", None)
+                    # Match by call id: a model may request several tools at once
+                    # and their results do not arrive in request order.
+                    entry = next(
+                        (tool for tool in tools if tool["id"] == call_id and tool["ok"] is None),
+                        None,
+                    ) or next(
+                        (
+                            tool
+                            for tool in reversed(tools)
+                            if tool["name"] == item.part.tool_name and tool["ok"] is None
+                        ),
+                        None,
+                    )
+                    if entry is not None:
+                        entry["ok"] = ok
                     yield event(
                         "tool_result",
                         {
+                            "id": call_id,
                             "name": item.part.tool_name,
                             "ok": ok,
                             "error": (payload.get("error") or {}).get("message") if not ok else None,
@@ -91,6 +114,12 @@ async def turn(agent, deps: AssistantDeps, message: str) -> AsyncIterator[str]:
                     if item.delta.content_delta:
                         yield event("text", {"delta": item.delta.content_delta})
             result = stream.result
+        # A call whose result never arrived (the run ended early, or the model
+        # dropped it) must not be reported as still running.
+        for tool in tools:
+            if tool["ok"] is None:
+                tool["ok"] = False
+                tool["error"] = tool.get("error") or "未返回结果"
         yield event(
             "done",
             {

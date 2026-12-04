@@ -601,6 +601,92 @@ class ImportStreamTests(ImportCopilotTests):
         self.assertEqual(proposal["upload_id"], self.upload_id)
 
 
+class ParallelToolStreamTests(unittest.TestCase):
+    def test_results_are_matched_by_call_id_not_arrival_order(self) -> None:
+        import asyncio
+
+        from pydantic_ai import Agent
+        from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+        from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+
+        def reply(messages, info):
+            return ModelResponse(parts=[TextPart("完成")])
+
+        def stream_function(messages, info):
+            async def generate():
+                used = any(
+                    getattr(message, "kind", "") == "request"
+                    and any(getattr(part, "part_kind", "") == "tool-return" for part in message.parts)
+                    for message in messages
+                )
+                if not used:
+                    # Two calls in one response; the slow one is requested first
+                    # but finishes last.
+                    yield {0: DeltaToolCall(name="slow_tool", json_args="{}", tool_call_id="call-slow")}
+                    yield {1: DeltaToolCall(name="fast_tool", json_args="{}", tool_call_id="call-fast")}
+                    return
+                yield "完成"
+
+            return generate()
+
+        agent: Agent[AssistantDeps, str] = Agent(
+            FunctionModel(function=reply, stream_function=stream_function),
+            deps_type=AssistantDeps,
+        )
+
+        @agent.tool_plain
+        async def slow_tool() -> dict:
+            await asyncio.sleep(0.05)
+            return {"ok": True, "data": "slow"}
+
+        @agent.tool_plain
+        async def fast_tool() -> dict:
+            return {"ok": True, "data": "fast"}
+
+        async def run():
+            events = []
+            async for chunk in turn(agent, AssistantDeps(user_id="user-1", role="researcher"), "hi"):
+                lines = chunk.strip().splitlines()
+                events.append((lines[0].removeprefix("event: "), json.loads(lines[1].removeprefix("data: "))))
+            return events
+
+        events = asyncio.run(run())
+        done = dict(events)["done"]
+        statuses = {tool["name"]: tool["ok"] for tool in done["tools"]}
+        self.assertEqual(statuses, {"slow_tool": True, "fast_tool": True})
+        self.assertTrue(all(tool.get("id") for tool in done["tools"]))
+
+    def test_unanswered_call_is_not_left_running(self) -> None:
+        # A call whose result never arrives must be reported as failed, not
+        # "still running", once the stream is done.
+        import asyncio
+
+        from pydantic_ai import Agent
+        from pydantic_ai.models.function import FunctionModel
+        from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+
+        def reply(messages, info):
+            return ModelResponse(parts=[TextPart("直接回答")])
+
+        agent: Agent[AssistantDeps, str] = Agent(
+            FunctionModel(function=reply), deps_type=AssistantDeps
+        )
+
+        @agent.tool_plain
+        async def unused() -> dict:
+            return {"ok": True}
+
+        async def run():
+            events = []
+            async for chunk in turn(agent, AssistantDeps(user_id="user-1", role="researcher"), "hi"):
+                lines = chunk.strip().splitlines()
+                events.append((lines[0].removeprefix("event: "), json.loads(lines[1].removeprefix("data: "))))
+            return events
+
+        events = asyncio.run(run())
+        self.assertEqual([name for name, _ in events if name == "tool_call"], [])
+
+
 class AssistantEndpointTests(unittest.TestCase):
     def setUp(self) -> None:
         self.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)

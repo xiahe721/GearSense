@@ -15,7 +15,7 @@ export type AssistantTurn =
   | {
       role: "assistant";
       text: string;
-      tools: Array<{ name: string; ok: boolean | null; hint?: string | null }>;
+      tools: Array<{ id?: string | null; name: string; ok: boolean | null; hint?: string | null }>;
       proposal?: Proposal;
       error?: string;
       /** true until the stream reports done or error */

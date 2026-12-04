@@ -136,17 +136,22 @@ function AssistantPanel({
     updateLast(viewKey, (last) => {
       if (last.role !== "assistant") return last;
       if (event.type === "tool_call") {
-        return { ...last, tools: [...last.tools, { name: event.name, ok: null }] };
-      }
-      if (event.type === "tool_result") {
         return {
           ...last,
-          tools: last.tools.map((tool) =>
-            tool.name === event.name && tool.ok === null
-              ? { ...tool, ok: event.ok, hint: event.hint }
-              : tool,
-          ),
+          tools: [...last.tools, { id: event.id ?? null, name: event.name, ok: null }],
         };
+      }
+      if (event.type === "tool_result") {
+        // Parallel calls answer out of order, so match the call id first.
+        const byId = event.id
+          ? last.tools.findIndex((tool) => tool.id === event.id && tool.ok === null)
+          : -1;
+        const index =
+          byId >= 0 ? byId : last.tools.findIndex((tool) => tool.name === event.name && tool.ok === null);
+        if (index < 0) return last;
+        const tools = [...last.tools];
+        tools[index] = { ...tools[index], ok: event.ok, hint: event.hint };
+        return { ...last, tools };
       }
       if (event.type === "text") return { ...last, text: last.text + event.delta };
       if (event.type === "proposal") return { ...last, proposal: event.proposal };
