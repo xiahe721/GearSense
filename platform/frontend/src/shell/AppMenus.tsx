@@ -17,7 +17,7 @@ export function DocsButton() {
         window.open(DOCS_URL, "_blank", "noopener,noreferrer")
       }
     >
-      {createElement("mdui-icon-book--outlined")}
+      {createElement("mdui-icon-menu-book--outlined")}
     </mdui-button-icon>
   );
 }
