@@ -389,13 +389,13 @@ class PlanDraftTests(AssistantTestCase):
         result = invoke(
             self.user_id,
             "propose_plan_patch",
-            {"patch": [{"path": "model.params.n_estimators", "value": 300}, {"path": "seed", "value": 7}]},
+            {"patch": [{"path": "model.params.n_estimators", "value": 600}, {"path": "seed", "value": 7}]},
             context,
         )
         self.assertTrue(result["ok"], result)
         proposal = result["data"]
         self.assertEqual(proposal["base_rev"], "rev-1")
-        self.assertEqual(proposal["plan"]["model"]["params"]["n_estimators"], 300)
+        self.assertEqual(proposal["plan"]["model"]["params"]["n_estimators"], 600)
         self.assertEqual(proposal["plan"]["seed"], 7)
         paths = [item["path"] for item in proposal["changes"]]
         self.assertIn("model.params.n_estimators", paths)

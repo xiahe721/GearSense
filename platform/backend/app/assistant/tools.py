@@ -180,20 +180,21 @@ def suggest_training_plan(
         )
     family = "compound" if task_type == "multilabel" else schema["defaults"]["family"]
     family_def = next(item for item in schema["representations"][0]["families"] if item["id"] == family)
-    groups = [
-        {
-            "id": group["id"],
-            "enabled": True,
-            "channels": [channel["index"] for channel in schema["dataset"]["channels"]],
-            "features": [],
-            "params": {param["id"]: param.get("default") for param in group.get("params", [])},
-        }
-        for group in family_def.get("groups", [])
-    ]
+    groups = _default_groups(schema, family)
     model_id = schema["defaults"]["model_id"] if task_type == "single" else "random_forest"
+    model_def = next((item for item in schema["models"] if item["id"] == model_id), {"params": []})
+    # Spell out the model defaults: a plan without them reads as "clear the
+    # parameter" in a diff even though the resolver would supply the same value.
+    model_params = {
+        param["id"]: param["default"]
+        for param in model_def.get("params", [])
+        if param.get("default") is not None
+    }
+    draft = _context.plan_draft if _context else None
     plan = PlanV2.model_validate(
         {
             "dataset_version_id": version_id,
+            "name": (draft or {}).get("name") or "未命名训练",
             "task": {"type": task_type},
             "representation": {
                 "kind": "features",
@@ -203,7 +204,7 @@ def suggest_training_plan(
                     "groups": groups,
                 },
             },
-            "model": {"model_id": model_id, "params": {}},
+            "model": {"model_id": model_id, "params": model_params},
         }
     )
     from app.db.models import DatasetVersion
@@ -222,7 +223,6 @@ def suggest_training_plan(
             field=blocker.get("step"),
         )
     model = next((item for item in schema["models"] if item["id"] == model_id), {"id": model_id, "label": model_id})
-    draft = _context.plan_draft if _context else None
     changes = _diff_plan(draft, plan.model_dump()) if draft else []
     return {
         "kind": "training_plan",
@@ -395,16 +395,7 @@ def _next_experiment_v2(db, user, job, card, config, model_id, feature_mode, spl
             updated["representation"]["features"] = {
                 "family": family,
                 "channels": [channel["index"] for channel in schema["dataset"]["channels"]],
-                "groups": [
-                    {
-                        "id": group["id"],
-                        "enabled": True,
-                        "channels": [channel["index"] for channel in schema["dataset"]["channels"]],
-                        "features": [],
-                        "params": {param["id"]: param.get("default") for param in group.get("params", [])},
-                    }
-                    for group in family_def.get("groups", [])
-                ],
+                "groups": _default_groups(schema, family),
             }
         changes.append(action)
     if model_id:
@@ -421,16 +412,7 @@ def _next_experiment_v2(db, user, job, card, config, model_id, feature_mode, spl
         updated["representation"]["features"] = {
             "family": family,
             "channels": [channel["index"] for channel in schema["dataset"]["channels"]],
-            "groups": [
-                {
-                    "id": group["id"],
-                    "enabled": True,
-                    "channels": [channel["index"] for channel in schema["dataset"]["channels"]],
-                    "features": [],
-                    "params": {param["id"]: param.get("default") for param in group.get("params", [])},
-                }
-                for group in family_def.get("groups", [])
-            ],
+            "groups": _default_groups(schema, family),
         }
     candidate = PlanV2.model_validate({**updated, "dataset_version_id": base.dataset_version_id})
     resolved = resolve_plan(candidate, snapshot_from_version(dataset), purpose="preview")
@@ -779,6 +761,34 @@ def propose_custom_code(
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
+
+
+def _default_groups(schema: dict, family: str) -> list[dict[str, Any]]:
+    """Per-group defaults for a family.
+
+    Frequency and envelope descriptors describe a vibration spectrum, so they
+    only start on analysis channels; the time group keeps every channel because
+    a process quantity still has a meaningful statistic.
+    """
+    families = schema["representations"][0].get("families", [])
+    family_def = next((item for item in families if item["id"] == family), {"groups": []})
+    channels = schema["dataset"]["channels"]
+    analysis = [
+        channel["index"]
+        for channel in channels
+        if str(channel.get("role") or "signal") not in {"speed", "torque", "current", "temperature"}
+    ]
+    every = [channel["index"] for channel in channels]
+    return [
+        {
+            "id": group["id"],
+            "enabled": True,
+            "channels": analysis if group["id"] in {"frequency", "envelope", "spectrum"} else every,
+            "features": [],
+            "params": {param["id"]: param.get("default") for param in group.get("params", [])},
+        }
+        for group in family_def.get("groups", [])
+    ]
 
 
 def _assign_path(target: dict[str, Any], path: str, value: Any) -> None:

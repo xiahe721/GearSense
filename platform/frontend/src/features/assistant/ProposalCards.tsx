@@ -36,11 +36,15 @@ function previewLine(preview?: PlanPreview): string | null {
   return `维度 ${preview.dimension} · 训练 ${counts.train} / 验证 ${counts.validation} / 测试 ${counts.test} · 预计 ${preview.estimate?.fit_seconds ?? "?"}s`;
 }
 
+const MAX_CHANGES = 8;
+
 function ChangeList({ changes }: { changes: PlanChange[] }) {
   if (!changes.length) return null;
+  const shown = changes.slice(0, MAX_CHANGES);
   return (
+    <>
     <ul className="assistant-plan-changes">
-      {changes.map((change, index) => (
+      {shown.map((change, index) => (
         <li key={`${change.path}-${index}`}>
           <b>{labelOf(change.path)}</b>
           <span>
@@ -55,6 +59,10 @@ function ChangeList({ changes }: { changes: PlanChange[] }) {
         </li>
       ))}
     </ul>
+    {changes.length > shown.length && (
+      <small className="muted">另有 {changes.length - shown.length} 处改动</small>
+    )}
+    </>
   );
 }
 
