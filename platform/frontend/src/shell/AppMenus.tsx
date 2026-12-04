@@ -4,6 +4,24 @@ import { COLOR_PRESETS } from "../appearance";
 import type { ColorPresetId, ThemePreference } from "../appearance";
 import { ThemeIcon } from "../components/ThemeIcon";
 
+//: Public documentation site. Opened in a new tab so the wizard state is kept.
+export const DOCS_URL = "https://xiahe721.github.io/GearSenseDocs/";
+
+export function DocsButton() {
+  return (
+    <mdui-button-icon
+      aria-label="打开文档（新窗口）"
+      title="文档"
+      className="top-bar-icon"
+      onClick={() =>
+        window.open(DOCS_URL, "_blank", "noopener,noreferrer")
+      }
+    >
+      {createElement("mdui-icon-book--outlined")}
+    </mdui-button-icon>
+  );
+}
+
 export function ColorPresetMenu({
   colorId,
   onSelect,

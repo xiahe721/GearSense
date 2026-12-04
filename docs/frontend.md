@@ -9,7 +9,7 @@ Key files:
 - `platform/frontend/src/main.tsx`: imports MDUI, registers the icon elements, initializes appearance, and mounts the app providers.
 - `platform/frontend/src/App.tsx`: session gate, route selection, page composition, and the assistant proposal hand-off. It should not grow page markup.
 - `platform/frontend/src/app/`: navigation table and page guards (`navigation.ts`), shared display formatters (`formatters.ts`), and the API-backed session hook (`useSession.ts`).
-- `platform/frontend/src/shell/`: application chrome. `AppShell.tsx` renders desktop and mobile navigation and top bars; `AppMenus.tsx` owns the theme, color, and account menus.
+- `platform/frontend/src/shell/`: application chrome. `AppShell.tsx` renders desktop and mobile navigation and top bars; `AppMenus.tsx` owns the documentation link and the theme, color, and account menus. The documentation button sits left of the color presets and opens `https://xiahe721.github.io/GearSenseDocs/` in a new tab (`noopener,noreferrer`) so wizard state is not lost.
 - `platform/frontend/src/pages/workflow/`: the plan-v2 wizard: schema/preview hooks, plan reducer, MDUI controls, dynamic steps, and the right-hand step/summary rail.
 - `platform/frontend/src/pages/`: one folder per page (`dashboard`, `datasets`, `import`, `workflow`, `jobs`, `models`, `predict`, `profile`, `admin`, `login`). A page owns its queries, local state, actions, and markup.
 - `platform/frontend/src/pages/datasets/panels/`: dataset overview, quality, distribution charts, signal analysis, record table, and channel-definition panels.

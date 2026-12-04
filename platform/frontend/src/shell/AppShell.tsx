@@ -6,7 +6,12 @@ import type { Page } from "../app/navigation";
 import type { User } from "../api/client";
 import type { ColorPresetId, ThemePreference } from "../appearance";
 import { NavIcon } from "../components/NavIcon";
-import { AccountMenu, ColorPresetMenu, ThemeModeMenu } from "./AppMenus";
+import {
+  AccountMenu,
+  ColorPresetMenu,
+  DocsButton,
+  ThemeModeMenu,
+} from "./AppMenus";
 
 export type AppearanceState = {
   theme: ThemePreference;
@@ -32,6 +37,7 @@ function TopBarActions({
 }: TopBarActionsProps) {
   return (
     <div className="top-bar-actions">
+      <DocsButton />
       <ColorPresetMenu colorId={appearance.colorId} onSelect={onColorChange} />
       <ThemeModeMenu theme={appearance.theme} onSelect={onThemeChange} />
       <AccountMenu user={user} onProfile={onProfile} onLogout={onLogout} />

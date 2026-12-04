@@ -14,6 +14,7 @@ import "@mdui/icons/admin-panel-settings.js";
 import "@mdui/icons/analytics.js";
 import "@mdui/icons/archive.js";
 import "@mdui/icons/auto-awesome.js";
+import "@mdui/icons/book--outlined.js";
 import "@mdui/icons/brightness-auto.js";
 import "@mdui/icons/cancel.js";
 import "@mdui/icons/check.js";
