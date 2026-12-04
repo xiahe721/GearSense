@@ -2449,3 +2449,54 @@ mdui-button-icon[classname~="mobile-drawer-close"] {
   background: rgb(var(--mdui-color-surface-container));
   font-weight: 600;
 }
+
+.assistant-status {
+  display: flex;
+  align-items: center;
+  gap: var(--gs-space-2);
+  margin-top: var(--gs-space-2);
+  color: rgb(var(--mdui-color-on-surface-variant));
+  font-size: 0.8rem;
+}
+.assistant-status mdui-circular-progress {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+}
+.assistant-status small {
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+.assistant-turn.pending {
+  border: 1px solid rgb(var(--mdui-color-outline-variant));
+}
+.assistant-tool-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gs-space-1);
+}
+.assistant-tool-state mdui-circular-progress {
+  width: 12px;
+  height: 12px;
+}
+.assistant-caret {
+  display: inline-block;
+  width: 0.45em;
+  height: 0.95em;
+  margin-left: var(--gs-space-1);
+  vertical-align: text-bottom;
+  border-radius: 1px;
+  background: rgb(var(--mdui-color-primary));
+  animation: assistant-caret-blink 1s steps(2, start) infinite;
+}
+@keyframes assistant-caret-blink {
+  to {
+    visibility: hidden;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .assistant-caret {
+    animation: none;
+  }
+}

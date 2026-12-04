@@ -18,6 +18,13 @@ Key files:
 - `platform/frontend/src/components/`: shared MDUI primitives such as `Panel`, `Notice`, `MduiSelect`, `RecordActions`, `InsightList`, `ProgressDialog`, `Stat`, `Metric`, and `Markdown`.
 - `platform/frontend/src/features/`: page-independent slices. `assistant/` contains the dock (`AssistantPanel`), the per-scope thread store (`store.tsx`), and the proposal cards; `evaluation/` contains confusion-matrix and multi-label evaluation views.
 
+Assistant turns show their state: an indeterminate spinner with a phase
+(`正在分析` before the first token, `正在调用 <tool>` while a tool runs,
+`正在生成回答` while text streams), elapsed seconds, and a caret beside the
+status while text is arriving. The status row disappears when the stream ends, so
+a finished answer is visually distinct from one still being produced. A turn
+restored from `sessionStorage` is never left pending.
+
 Assistant answers are Markdown (CommonMark + GFM tables). `components/Markdown.tsx`
 renders them with `react-markdown` and `remark-gfm`; raw HTML stays disabled, so
 model output cannot inject markup, and links open in a new tab with

@@ -1,6 +1,17 @@
 import type { ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remend from "remend";
+
+//: While a turn streams, an unfinished "**" or an open code fence would flash as
+//: literal text. remend closes those markers; incomplete links fall back to their
+//: label so no placeholder URL ever appears.
+const STREAMING_OPTIONS = {
+  linkMode: "text-only" as const,
+  images: false,
+  katex: false,
+  inlineKatex: false,
+};
 
 /**
  * Renders assistant answers as Markdown.
@@ -10,7 +21,14 @@ import remarkGfm from "remark-gfm";
  * open in a new tab, and every block element maps to a plain semantic tag so the
  * shared stylesheet can theme it with Material Design tokens.
  */
-export function Markdown({ children }: { children: string }) {
+export function Markdown({
+  children,
+  streaming = false,
+}: {
+  children: string;
+  streaming?: boolean;
+}) {
+  const source = streaming ? remend(children, STREAMING_OPTIONS) : children;
   return (
     <div className="assistant-markdown">
       <ReactMarkdown
@@ -80,7 +98,7 @@ export function Markdown({ children }: { children: string }) {
           },
         }}
       >
-        {children}
+        {source}
       </ReactMarkdown>
     </div>
   );

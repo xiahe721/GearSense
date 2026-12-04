@@ -18,6 +18,9 @@ export type AssistantTurn =
       tools: Array<{ name: string; ok: boolean | null; hint?: string | null }>;
       proposal?: Proposal;
       error?: string;
+      /** true until the stream reports done or error */
+      pending?: boolean;
+      startedAt?: number;
     };
 
 export type AssistantThread = {
@@ -56,7 +59,16 @@ function loadThreads(): Record<string, AssistantThread> {
     const raw = sessionStorage.getItem(STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Record<string, AssistantThread>;
-    return parsed && typeof parsed === "object" ? parsed : {};
+    if (!parsed || typeof parsed !== "object") return {};
+    // A tab closed mid-stream leaves a pending turn behind; it is not running.
+    for (const thread of Object.values(parsed)) {
+      thread.turns = (thread.turns ?? []).map((turn) =>
+        turn.role === "assistant" && turn.pending
+          ? { ...turn, pending: false, error: turn.error ?? "回答被中断（页面已刷新或关闭）" }
+          : turn,
+      );
+    }
+    return parsed;
   } catch {
     return {};
   }

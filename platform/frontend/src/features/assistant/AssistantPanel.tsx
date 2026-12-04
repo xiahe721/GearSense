@@ -21,6 +21,40 @@ const Markdown = lazy(() =>
   import("../../components/Markdown").then((module) => ({ default: module.Markdown })),
 );
 
+function TurnStatus({
+  turn,
+}: {
+  turn: { pending?: boolean; startedAt?: number; text: string; tools: Array<{ name: string; ok: boolean | null }> };
+}) {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!turn.pending) return;
+    const started = turn.startedAt ?? Date.now();
+    setSeconds(Math.max(0, Math.round((Date.now() - started) / 1000)));
+    const timer = window.setInterval(
+      () => setSeconds(Math.max(0, Math.round((Date.now() - started) / 1000))),
+      1000,
+    );
+    return () => window.clearInterval(timer);
+  }, [turn.pending, turn.startedAt]);
+
+  if (!turn.pending) return null;
+  const running = [...turn.tools].reverse().find((tool) => tool.ok === null);
+  const label = running
+    ? `正在调用 ${running.name}`
+    : turn.text
+      ? "正在生成回答"
+      : "正在分析";
+  return (
+    <div className="assistant-status" role="status" aria-live="polite">
+      <mdui-circular-progress />
+      <span>{label}…</span>
+      <small>{seconds}s</small>
+      {turn.text && <span className="assistant-caret" aria-hidden="true" />}
+    </div>
+  );
+}
+
 type Scope = {
   dataset?: string;
   job?: string;
@@ -118,9 +152,12 @@ function AssistantPanel({
           ...last,
           text: event.message || last.text,
           tools: event.tools,
+          pending: false,
         };
       }
-      if (event.type === "error") return { ...last, error: event.message };
+      if (event.type === "error") {
+        return { ...last, error: event.message, pending: false };
+      }
       return last;
     });
   }
@@ -131,7 +168,13 @@ function AssistantPanel({
     setInput("");
     setBusy(true);
     append(key, scopeLabelOf(key), { role: "user", text });
-    append(key, scopeLabelOf(key), { role: "assistant", text: "", tools: [] });
+    append(key, scopeLabelOf(key), {
+      role: "assistant",
+      text: "",
+      tools: [],
+      pending: true,
+      startedAt: Date.now(),
+    });
     const payload: Parameters<typeof streamAssistantMessage>[0] = { message: text };
     const mapped = scopeFromKey(key, scope);
     if (mapped.dataset) payload.dataset_version_id = mapped.dataset;
@@ -150,7 +193,11 @@ function AssistantPanel({
     } catch (error) {
       updateLast(key, (last) =>
         last.role === "assistant"
-          ? { ...last, error: error instanceof Error ? error.message : "请求失败" }
+          ? {
+              ...last,
+              error: error instanceof Error ? error.message : "请求失败",
+              pending: false,
+            }
           : last,
       );
     } finally {
@@ -251,7 +298,10 @@ function AssistantPanel({
                   {turn.text}
                 </div>
               ) : (
-                <div className="assistant-turn assistant" key={index}>
+                <div
+                  className={`assistant-turn assistant${turn.pending ? " pending" : ""}`}
+                  key={index}
+                >
                   {turn.tools.length > 0 && (
                     <ul className="assistant-tools">
                       {turn.tools.map((tool, position) => (
@@ -263,11 +313,16 @@ function AssistantPanel({
                         >
                           <span className="assistant-tool-name">{tool.name}</span>
                           <span className="assistant-tool-state">
-                            {tool.ok === null
-                              ? "调用中…"
-                              : tool.ok
-                                ? "完成"
-                                : "失败"}
+                            {tool.ok === null ? (
+                              <>
+                                <mdui-circular-progress />
+                                调用中
+                              </>
+                            ) : tool.ok ? (
+                              "完成"
+                            ) : (
+                              "失败"
+                            )}
                           </span>
                         </li>
                       ))}
@@ -331,13 +386,12 @@ function AssistantPanel({
                   )}
                   {turn.text && (
                     <Suspense fallback={<p className="assistant-plain">{turn.text}</p>}>
-                      <Markdown>{turn.text}</Markdown>
+                      <Markdown streaming={turn.pending}>{turn.text}</Markdown>
                     </Suspense>
                   )}
+                  <TurnStatus turn={turn} />
                   {turn.error && <p className="assistant-error">{turn.error}</p>}
-                  {!turn.text && !turn.error && turn.tools.length === 0 && (
-                    <p className="muted">思考中…</p>
-                  )}
+
                 </div>
               ),
             )}
@@ -357,7 +411,7 @@ function AssistantPanel({
               disabled={busy}
             />
             <mdui-button type="submit" variant="filled" disabled={busy || !input.trim()}>
-              发送
+              {busy ? "生成中…" : "发送"}
             </mdui-button>
           </form>
         </section>
