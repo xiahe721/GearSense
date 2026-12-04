@@ -73,12 +73,15 @@ function scopeFromKey(key: string, scope: Scope) {
 function AssistantPanel({
   scope,
   draft,
+  requireDraft,
   suggestions,
   onApplyProposal,
   applyProposalKinds,
 }: {
   scope: Scope;
   draft?: Record<string, unknown> | null;
+  /** the wizard is open, so a draft is expected; do not send without one */
+  requireDraft?: boolean;
   suggestions: string[];
   onApplyProposal?: (proposal: Proposal) => void;
   applyProposalKinds?: Proposal["kind"][];
@@ -215,6 +218,8 @@ function AssistantPanel({
   if (!status.data?.enabled) return null;
 
   const viewingOther = viewKey !== currentKey;
+  const draftState = !requireDraft || draft || viewingOther ? null : scope.dataset ? "loading" : "missing";
+  const waitingForDraft = draftState !== null;
 
   return (
     <>
@@ -406,11 +411,23 @@ function AssistantPanel({
             <input
               value={input}
               onChange={(event) => setInput(event.target.value)}
-              placeholder={viewingOther ? "这段会话属于另一个数据集" : "描述你想了解的内容"}
+              placeholder={
+                viewingOther
+                  ? "这段会话属于另一个数据集"
+                  : draftState === "missing"
+                    ? "先在向导里选择一个数据集"
+                    : draftState === "loading"
+                      ? "正在准备训练草稿…"
+                      : "描述你想了解的内容"
+              }
               aria-label="给助手发消息"
-              disabled={busy}
+              disabled={busy || waitingForDraft}
             />
-            <mdui-button type="submit" variant="filled" disabled={busy || !input.trim()}>
+            <mdui-button
+              type="submit"
+              variant="filled"
+              disabled={busy || waitingForDraft || !input.trim()}
+            >
               {busy ? "生成中…" : "发送"}
             </mdui-button>
           </form>

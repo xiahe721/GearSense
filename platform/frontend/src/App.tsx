@@ -53,6 +53,13 @@ function App() {
   const [assistantStep, setAssistantStep] = useState<string | undefined>(undefined);
   const [assistantDraft, setAssistantDraft] = useState<Plan | null>(null);
   const clearProposal = useCallback(() => setAssistantProposal(null), []);
+  const handleAssistantContext = useCallback(
+    (context: { step?: string; plan: Plan | null }) => {
+      setAssistantStep(context.step);
+      setAssistantDraft(context.plan);
+    },
+    [],
+  );
   const clearPlan = useCallback(() => setAssistantPlan(null), []);
   const routePage = routeToPage(location.pathname);
   const page: Page =
@@ -288,10 +295,7 @@ function App() {
             onSubmitted={() => setPage("jobs")}
             appliedPlan={assistantPlan}
             onPlanApplied={clearPlan}
-            onAssistantContext={(context) => {
-              setAssistantStep(context.step);
-              setAssistantDraft(context.plan);
-            }}
+            onAssistantContext={handleAssistantContext}
             appliedCode={assistantCode}
             onCodeApplied={() => setAssistantCode(null)}
             appliedPatch={assistantPatch}
@@ -326,6 +330,7 @@ function App() {
         step: page === "workflow" ? assistantStep : undefined,
       }}
       draft={page === "workflow" ? assistantDraft : null}
+      requireDraft={page === "workflow"}
       suggestions={assistantSuggestions}
       onApplyProposal={applyKinds.length ? applyProposal : undefined}
       applyProposalKinds={applyKinds}

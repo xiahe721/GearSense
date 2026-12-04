@@ -1,5 +1,5 @@
 import { createElement, useEffect, useRef, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { request } from "../../api/client";
 import type {
@@ -55,6 +55,7 @@ export function WorkflowPage({
   onAssistantContext: (context: { step?: string; plan: Plan | null }) => void;
 }) {
   const location = useLocation();
+  const navigate = useNavigate();
   const [dataset, setDataset] = useState(
     () => new URLSearchParams(location.search).get("dataset") ?? "",
   );
@@ -70,6 +71,19 @@ export function WorkflowPage({
   const [jumpAfterApply, setJumpAfterApply] = useState(false);
   const pageRef = useRef<HTMLElement | null>(null);
   const steps = schema.data && draft.plan ? stepsFor(schema.data, draft.plan) : [];
+
+  // The assistant derives its scope from the URL, so a dataset picked in the
+  // select must land there too; otherwise the scope stays "global" and the draft
+  // is never attached.
+  function chooseDataset(value: string) {
+    setDataset(value);
+    draft.setStep("data");
+    const params = new URLSearchParams(location.search);
+    if (value) params.set("dataset", value);
+    else params.delete("dataset");
+    const query = params.toString();
+    navigate(`/workflow${query ? `?${query}` : ""}`, { replace: true });
+  }
 
   useEffect(() => {
     if (!steps.length) return;
@@ -221,11 +235,7 @@ export function WorkflowPage({
           label="数据集版本"
           variant="outlined"
           value={dataset}
-          onChange={(event) => {
-            const value = (event.target as HTMLInputElement).value;
-            setDataset(value);
-            draft.setStep("data");
-          }}
+          onChange={(event) => chooseDataset((event.target as HTMLInputElement).value)}
         >
           <mdui-menu-item value="">请选择</mdui-menu-item>
           {datasets.data?.map((item) => (
