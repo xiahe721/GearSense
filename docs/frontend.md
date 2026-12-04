@@ -15,8 +15,24 @@ Key files:
 - `platform/frontend/src/pages/datasets/panels/`: dataset overview, quality, distribution charts, signal analysis, record table, and channel-definition panels.
 - `platform/frontend/src/pages/import/`: the import wizard, field-mapping editor, processed-preview panel, and shared draft types.
 - `platform/frontend/src/pages/jobs/`: the jobs page (queries, selection, scroll behavior) plus `JobList` and `JobDetail` view slices.
-- `platform/frontend/src/components/`: shared MDUI primitives such as `Panel`, `Notice`, `MduiSelect`, `RecordActions`, `InsightList`, `ProgressDialog`, `Stat`, and `Metric`.
-- `platform/frontend/src/features/`: page-independent slices. `assistant/` contains the analysis-assistant panel and training-plan card; `evaluation/` contains confusion-matrix and multi-label evaluation views.
+- `platform/frontend/src/components/`: shared MDUI primitives such as `Panel`, `Notice`, `MduiSelect`, `RecordActions`, `InsightList`, `ProgressDialog`, `Stat`, `Metric`, and `Markdown`.
+- `platform/frontend/src/features/`: page-independent slices. `assistant/` contains the dock (`AssistantPanel`), the per-scope thread store (`store.tsx`), and the proposal cards; `evaluation/` contains confusion-matrix and multi-label evaluation views.
+
+Assistant turns show their state: an indeterminate spinner with a phase
+(`正在分析` before the first token, `正在调用 <tool>` while a tool runs,
+`正在生成回答` while text streams), elapsed seconds, and a caret beside the
+status while text is arriving. The status row disappears when the stream ends, so
+a finished answer is visually distinct from one still being produced. A turn
+restored from `sessionStorage` is never left pending.
+
+Assistant answers are Markdown (CommonMark + GFM tables). `components/Markdown.tsx`
+renders them with `react-markdown` and `remark-gfm`; raw HTML stays disabled, so
+model output cannot inject markup, and links open in a new tab with
+`rel="noopener noreferrer"`. The renderer is lazy-loaded: it lives in its own
+chunk, fetched the first time an answer needs it, which keeps the main bundle
+unchanged for users who never open the assistant. Blocks are mapped to plain
+semantic tags and themed through the shared stylesheet, not through component
+overrides.
 - `platform/frontend/src/api/client.ts`: shared request helper, response types, validation for upload metadata, and upload functions.
 - `platform/frontend/src/appearance.ts`: color presets, light/dark/automatic mode, and local preference persistence.
 - `platform/frontend/src/styles.css`: global layout and component rules, responsive breakpoints, and GearSense spacing variables.

@@ -68,6 +68,11 @@ async def request_validation_handler(_: Request, exc: RequestValidationError) ->
 
 async def domain_error_handler(_: Request, exc: DomainError) -> JSONResponse:
     content = {"detail": exc.detail, "code": exc.code, "field": exc.field, "step": None}
+    # The hint is written for the caller (the wizard or the assistant), not for
+    # the end user's prose; include it when a service provides one.
+    hint = getattr(exc, "hint", None)
+    if hint:
+        content["hint"] = hint
     return JSONResponse(status_code=exc.status_code, content=content)
 
 

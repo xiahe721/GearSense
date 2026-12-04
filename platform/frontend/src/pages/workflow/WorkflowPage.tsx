@@ -37,10 +37,13 @@ function useSchema(versionId: string) {
 
 export function WorkflowPage({
   onSubmitted,
+  appliedPlan,
+  onPlanApplied,
   appliedCode,
   onCodeApplied,
   appliedPatch,
   onPatchApplied,
+  onAssistantContext,
 }: {
   onSubmitted: () => void;
   appliedPlan: TrainingPlanProposal | null;
@@ -49,6 +52,7 @@ export function WorkflowPage({
   onCodeApplied: () => void;
   appliedPatch: PlanPatchProposal | null;
   onPatchApplied: () => void;
+  onAssistantContext: (context: { step?: string; plan: Plan | null }) => void;
 }) {
   const location = useLocation();
   const [dataset, setDataset] = useState(
@@ -63,6 +67,7 @@ export function WorkflowPage({
   const preview = usePlanPreview(draft.plan, dataset);
   const [message, setMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [jumpAfterApply, setJumpAfterApply] = useState(false);
   const pageRef = useRef<HTMLElement | null>(null);
   const steps = schema.data && draft.plan ? stepsFor(schema.data, draft.plan) : [];
 
@@ -74,6 +79,92 @@ export function WorkflowPage({
   useEffect(() => {
     pageRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
   }, [draft.step]);
+
+  useEffect(() => {
+    onAssistantContext({ step: draft.step, plan: draft.plan });
+  }, [draft.step, draft.plan, onAssistantContext]);
+
+  useEffect(() => {
+    return () => onAssistantContext({ step: undefined, plan: null });
+  }, [onAssistantContext]);
+
+  // Applying a suggested plan replaces the whole draft; patches merge into it.
+  useEffect(() => {
+    if (appliedPlan?.plan) {
+      draft.setPlan(appliedPlan.plan as unknown as Plan);
+      setMessage("已应用助手给出的整份配置，请复核后提交。");
+      setJumpAfterApply(true);
+      onPlanApplied();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appliedPlan]);
+
+  useEffect(() => {
+    if (appliedPatch?.plan) {
+      draft.setPlan(appliedPatch.plan as unknown as Plan);
+      setMessage(`已应用 ${appliedPatch.changes?.length ?? appliedPatch.patch?.length ?? 0} 处配置修改。`);
+      setJumpAfterApply(true);
+      onPatchApplied();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appliedPatch]);
+
+  useEffect(() => {
+    if (!appliedCode) return;
+    draft.update((next) => {
+      if (appliedCode.code_kind === "feature") {
+        next.representation.kind = "features";
+        next.representation.features = {
+          family: "custom",
+          channels:
+            next.representation.features?.channels ??
+            schema.data!.dataset.channels.map((channel) => channel.index),
+          groups: [],
+          custom: {
+            language: "python",
+            api_version: 1,
+            source: appliedCode.source,
+            output_names: appliedCode.output_names,
+            sha256: null,
+          },
+        };
+      } else {
+        const existing = next.preprocessing.steps.find((step) => step.op === "custom");
+        const op = existing ?? {
+          op: "custom",
+          enabled: true,
+          scope: "window" as const,
+          channels: "all" as const,
+          selected_channels: [],
+          params: {},
+          custom: null,
+        };
+        if (!existing) next.preprocessing.steps.push(op);
+        op.custom = {
+          language: "python",
+          api_version: 1,
+          source: appliedCode.source,
+          sha256: null,
+        };
+      }
+    });
+    draft.setStep(appliedCode.code_kind === "feature" ? "features" : "preprocess");
+    setMessage("已应用助手生成的代码。");
+    onCodeApplied();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appliedCode]);
+
+  // A proposal that still has blockers is not silently accepted: show it and
+  // jump to the step that owns the blocker.
+  useEffect(() => {
+    if (!jumpAfterApply || !preview.preview) return;
+    const blocker = preview.preview.blockers?.[0];
+    if (blocker?.step && steps.some((step) => step.id === blocker.step)) {
+      draft.setStep(blocker.step);
+      setMessage(blocker.message);
+    }
+    setJumpAfterApply(false);
+  }, [jumpAfterApply, preview.preview, steps, draft]);
 
   useEffect(() => {
     const plan = draft.plan;
@@ -93,7 +184,7 @@ export function WorkflowPage({
       case "features": return <FeatureStep schema={schema.data!} plan={draft.plan} update={draft.update} />;
       case "scalogram": return <ScalogramStep schema={schema.data!} plan={draft.plan} update={draft.update} />;
       case "split": return <SplitStep schema={schema.data!} plan={draft.plan} preview={preview.preview} update={draft.update} />;
-      case "model": return <ModelStep schema={schema.data!} plan={draft.plan} update={draft.update} />;
+      case "model": return <ModelStep schema={schema.data!} plan={draft.plan} preview={preview.preview} update={draft.update} />;
       case "review": return <ReviewStep schema={schema.data!} plan={draft.plan} preview={preview.preview} />;
       default: return null;
     }
@@ -159,63 +250,6 @@ export function WorkflowPage({
         <>
           <div className="workflow-layout">
             <div className="workflow-editor">
-              {appliedPatch?.plan && (
-                <Notice tone="info">
-                  助手建议修改 {appliedPatch.patch?.length ?? 0} 处配置，且已通过预览校验。
-                  <mdui-button
-                    variant="text"
-                    onClick={() => {
-                      draft.setPlan(appliedPatch.plan as unknown as Plan);
-                      onPatchApplied();
-                    }}
-                  >
-                    应用配置修改
-                  </mdui-button>
-                </Notice>
-              )}
-              {appliedCode && (
-                <Notice tone="info">
-                  助手生成了一段{appliedCode.code_kind === "feature" ? "自定义特征" : "自定义变换"}代码。
-                  <mdui-button
-                    variant="text"
-                    onClick={() => {
-                      if (!draft.plan) return;
-                      draft.update((next) => {
-                        if (appliedCode.code_kind === "feature") {
-                          next.representation.kind = "features";
-                          next.representation.features = {
-                            family: "custom",
-                            channels: next.representation.features?.channels ?? schema.data!.dataset.channels.map((channel) => channel.index),
-                            groups: [],
-                            custom: {
-                              language: "python",
-                              api_version: 1,
-                              source: appliedCode.source,
-                              output_names: appliedCode.output_names,
-                              sha256: null,
-                            },
-                          };
-                        } else {
-                          const op =
-                            next.preprocessing.steps.find((step) => step.op === "custom") ??
-                            { op: "custom", enabled: true, scope: "window" as const, channels: "all" as const, selected_channels: [], params: {}, custom: null };
-                          if (!next.preprocessing.steps.includes(op)) next.preprocessing.steps.push(op);
-                          op.custom = {
-                            language: "python",
-                            api_version: 1,
-                            source: appliedCode.source,
-                            sha256: null,
-                          };
-                        }
-                      });
-                      draft.setStep(appliedCode.code_kind === "feature" ? "features" : "preprocess");
-                      onCodeApplied();
-                    }}
-                  >
-                    应用到当前配置
-                  </mdui-button>
-                </Notice>
-              )}
               <Panel title={steps.find((step) => step.id === draft.step)?.label ?? "配置"}>
                 {renderStep()}
               </Panel>

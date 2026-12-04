@@ -1,45 +1,120 @@
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Sparkles, X } from "lucide-react";
 import { assistantStatus, streamAssistantMessage } from "../../api/client";
 import type { AssistantEvent, Proposal } from "../../api/client";
-import { TrainingPlanCard } from "./TrainingPlanCard";
+import {
+  CustomCodeCard,
+  PlanPatchCard,
+  TrainingPlanCard,
+} from "./ProposalCards";
+import {
+  draftRev,
+  scopeKeyOf,
+  scopeLabelOf,
+  useAssistant,
+} from "./store";
 
-type AssistantTurn =
-  | { role: "user"; text: string }
-  | {
-      role: "assistant";
-      text: string;
-      tools: Array<{ name: string; ok: boolean | null }>;
-      proposal?: Proposal;
-      error?: string;
-    };
+// Markdown pulls in the remark/unified stack; load it only when an answer exists,
+// so the main bundle stays small for users who never open the assistant.
+const Markdown = lazy(() =>
+  import("../../components/Markdown").then((module) => ({ default: module.Markdown })),
+);
+
+function TurnStatus({
+  turn,
+}: {
+  turn: { pending?: boolean; startedAt?: number; text: string; tools: Array<{ name: string; ok: boolean | null }> };
+}) {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!turn.pending) return;
+    const started = turn.startedAt ?? Date.now();
+    setSeconds(Math.max(0, Math.round((Date.now() - started) / 1000)));
+    const timer = window.setInterval(
+      () => setSeconds(Math.max(0, Math.round((Date.now() - started) / 1000))),
+      1000,
+    );
+    return () => window.clearInterval(timer);
+  }, [turn.pending, turn.startedAt]);
+
+  if (!turn.pending) return null;
+  const running = [...turn.tools].reverse().find((tool) => tool.ok === null);
+  const label = running
+    ? `正在调用 ${running.name}`
+    : turn.text
+      ? "正在生成回答"
+      : "正在分析";
+  return (
+    <div className="assistant-status" role="status" aria-live="polite">
+      <mdui-circular-progress />
+      <span>{label}…</span>
+      <small>{seconds}s</small>
+      {turn.text && <span className="assistant-caret" aria-hidden="true" />}
+    </div>
+  );
+}
+
+type Scope = {
+  dataset?: string;
+  job?: string;
+  upload?: string;
+  step?: string;
+};
+
+function scopeFromKey(key: string, scope: Scope) {
+  const [kind, id] = key.split(":");
+  if (kind === "dataset") return { dataset: id };
+  if (kind === "job") return { job: id };
+  if (kind === "upload") return { upload: id };
+  return { dataset: scope.dataset };
+}
+
 function AssistantPanel({
   scope,
+  draft,
   suggestions,
   onApplyProposal,
-  applyProposalKind,
+  applyProposalKinds,
 }: {
-  scope: { dataset?: string; job?: string; upload?: string };
+  scope: Scope;
+  draft?: Record<string, unknown> | null;
   suggestions: string[];
   onApplyProposal?: (proposal: Proposal) => void;
-  applyProposalKind?: Proposal["kind"];
+  applyProposalKinds?: Proposal["kind"][];
 }) {
   const status = useQuery({
     queryKey: ["assistant-status"],
     queryFn: assistantStatus,
     staleTime: 60_000,
   });
-  const [open, setOpen] = useState(false);
+  const store = useAssistant();
+  const { open, setOpen, threads, order, append, updateLast, activeKey, setActiveKey } = store;
+  const currentKey = scopeKeyOf(scope);
+  const [viewKey, setViewKey] = useState(currentKey);
+  const viewKeyRef = useRef(viewKey);
+  const threadsRef = useRef(threads);
+  viewKeyRef.current = viewKey;
+  threadsRef.current = threads;
   const [input, setInput] = useState("");
-  const [turns, setTurns] = useState<AssistantTurn[]>([]);
   const [busy, setBusy] = useState(false);
   const logRef = useRef<HTMLDivElement | null>(null);
+  const turns = threads[viewKey]?.turns ?? [];
+
+  useEffect(() => {
+    const map = threadsRef.current;
+    const nextEmpty = (map[currentKey]?.turns.length ?? 0) === 0;
+    const viewingEmpty = (map[viewKeyRef.current]?.turns.length ?? 0) === 0;
+    // Keep showing a conversation the user was reading when the new page has no
+    // history yet; the header then offers "回到当前页面".
+    if (!nextEmpty || viewingEmpty) setViewKey(currentKey);
+    setActiveKey(currentKey, scopeLabelOf(currentKey));
+  }, [currentKey, setActiveKey]);
 
   useEffect(() => {
     const element = logRef.current;
     if (element) element.scrollTop = element.scrollHeight;
-  }, [turns, open]);
+  }, [turns, open, viewKey]);
 
   useEffect(() => {
     if (!open) return;
@@ -48,79 +123,98 @@ function AssistantPanel({
     };
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
-  }, [open]);
+  }, [open, setOpen]);
 
-  if (!status.data?.enabled) return null;
+  const applyKinds = applyProposalKinds ?? [];
+  const canApply = (kind: Proposal["kind"]) =>
+    Boolean(onApplyProposal) && applyKinds.includes(kind);
 
   function apply(event: AssistantEvent) {
-    setTurns((current) => {
-      const next = [...current];
-      const last = next[next.length - 1];
-      if (!last || last.role !== "assistant") return next;
+    updateLast(viewKey, (last) => {
+      if (last.role !== "assistant") return last;
       if (event.type === "tool_call") {
-        next[next.length - 1] = {
+        return { ...last, tools: [...last.tools, { name: event.name, ok: null }] };
+      }
+      if (event.type === "tool_result") {
+        return {
           ...last,
-          tools: [...last.tools, { name: event.name, ok: null }],
+          tools: last.tools.map((tool) =>
+            tool.name === event.name && tool.ok === null
+              ? { ...tool, ok: event.ok, hint: event.hint }
+              : tool,
+          ),
         };
-      } else if (event.type === "tool_result") {
-        const tools = last.tools.map((tool) =>
-          tool.name === event.name && tool.ok === null
-            ? { ...tool, ok: event.ok }
-            : tool,
-        );
-        next[next.length - 1] = { ...last, tools };
-      } else if (event.type === "text") {
-        next[next.length - 1] = { ...last, text: last.text + event.delta };
-      } else if (event.type === "proposal") {
-        next[next.length - 1] = { ...last, proposal: event.proposal };
-      } else if (event.type === "done") {
-        next[next.length - 1] = {
+      }
+      if (event.type === "text") return { ...last, text: last.text + event.delta };
+      if (event.type === "proposal") return { ...last, proposal: event.proposal };
+      if (event.type === "done") {
+        return {
           ...last,
           text: event.message || last.text,
           tools: event.tools,
+          pending: false,
         };
-      } else if (event.type === "error") {
-        next[next.length - 1] = { ...last, error: event.message };
       }
-      return next;
+      if (event.type === "error") {
+        return { ...last, error: event.message, pending: false };
+      }
+      return last;
     });
   }
 
-  async function send(value = input) {
+  async function send(value = input, key = viewKey) {
     const text = value.trim();
     if (!text || busy) return;
     setInput("");
     setBusy(true);
-    setTurns((current) => [
-      ...current,
-      { role: "user", text },
-      { role: "assistant", text: "", tools: [] },
-    ]);
+    append(key, scopeLabelOf(key), { role: "user", text });
+    append(key, scopeLabelOf(key), {
+      role: "assistant",
+      text: "",
+      tools: [],
+      pending: true,
+      startedAt: Date.now(),
+    });
+    const payload: Parameters<typeof streamAssistantMessage>[0] = { message: text };
+    const mapped = scopeFromKey(key, scope);
+    if (mapped.dataset) payload.dataset_version_id = mapped.dataset;
+    if (mapped.job) payload.job_id = mapped.job;
+    if (mapped.upload) payload.upload_id = mapped.upload;
+    // Step and draft only belong to the page the user is on right now.
+    if (key === currentKey && payload.dataset_version_id) {
+      if (scope.step) payload.step = scope.step;
+      if (draft) {
+        payload.plan_draft = draft as unknown as Record<string, unknown>;
+        payload.draft_rev = draftRev(draft);
+      }
+    }
     try {
-      await streamAssistantMessage(
-        {
-          message: text,
-          dataset_version_id: scope.dataset,
-          job_id: scope.job,
-          upload_id: scope.upload,
-        },
-        apply,
-      );
+      await streamAssistantMessage(payload, apply);
     } catch (error) {
-      setTurns((current) => {
-        const next = [...current];
-        const last = next[next.length - 1];
-        if (last?.role === "assistant")
-          next[next.length - 1] = {
-            ...last,
-            error: error instanceof Error ? error.message : "请求失败",
-          };
-        return next;
-      });
+      updateLast(key, (last) =>
+        last.role === "assistant"
+          ? {
+              ...last,
+              error: error instanceof Error ? error.message : "请求失败",
+              pending: false,
+            }
+          : last,
+      );
     } finally {
       setBusy(false);
     }
   }
+
+  useEffect(() => {
+    if (!open) return;
+    const pending = store.takePending();
+    if (pending) void send(pending, currentKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, currentKey, store.takePending]);
+
+  if (!status.data?.enabled) return null;
+
+  const viewingOther = viewKey !== currentKey;
 
   return (
     <>
@@ -140,13 +234,8 @@ function AssistantPanel({
             <div>
               <strong>数据分析助手</strong>
               <small>
-                {scope.upload
-                  ? "当前导入"
-                  : scope.dataset
-                    ? "当前数据集"
-                    : scope.job
-                      ? "当前任务"
-                      : "未指定上下文"}
+                {scopeLabelOf(viewKey)}
+                {viewingOther ? " · 历史会话" : scope.step ? ` · ${scope.step}` : ""}
                 {status.data.offline ? " · 离线模拟" : ""}
               </small>
             </div>
@@ -159,11 +248,35 @@ function AssistantPanel({
               <X size={18} aria-hidden />
             </mdui-button>
           </header>
+          {order.length > 1 && (
+            <div className="assistant-scope">
+              <select
+                aria-label="切换会话范围"
+                value={viewKey}
+                onChange={(event) => setViewKey(event.target.value)}
+              >
+                {order.map((key) => (
+                  <option key={key} value={key}>
+                    {threads[key]?.label ?? scopeLabelOf(key)}
+                  </option>
+                ))}
+              </select>
+              {viewingOther && (
+                <mdui-button
+                  variant="text"
+                  className="compact"
+                  onClick={() => setViewKey(currentKey)}
+                >
+                  回到当前页面
+                </mdui-button>
+              )}
+            </div>
+          )}
           <div className="assistant-log" ref={logRef}>
             {turns.length === 0 && (
               <div className="assistant-empty">
                 <p className="assistant-hint">
-                  助手只读取数据，不会修改；建议也需要你确认后才会应用。
+                  助手只读取数据、只提出建议；配置和提交都需要你确认。
                 </p>
                 <div className="assistant-suggestions">
                   {suggestions.map((suggestion) => (
@@ -185,44 +298,44 @@ function AssistantPanel({
                   {turn.text}
                 </div>
               ) : (
-                <div className="assistant-turn assistant" key={index}>
+                <div
+                  className={`assistant-turn assistant${turn.pending ? " pending" : ""}`}
+                  key={index}
+                >
                   {turn.tools.length > 0 && (
                     <ul className="assistant-tools">
                       {turn.tools.map((tool, position) => (
                         <li
                           key={position}
                           className={
-                            tool.ok === false
-                              ? "failed"
-                              : tool.ok
-                                ? "ok"
-                                : "pending"
+                            tool.ok === false ? "failed" : tool.ok ? "ok" : "pending"
                           }
                         >
-                          <span className="assistant-tool-name">
-                            {tool.name}
-                          </span>
+                          <span className="assistant-tool-name">{tool.name}</span>
                           <span className="assistant-tool-state">
-                            {tool.ok === null
-                              ? "调用中…"
-                              : tool.ok
-                                ? "完成"
-                                : "失败"}
+                            {tool.ok === null ? (
+                              <>
+                                <mdui-circular-progress />
+                                调用中
+                              </>
+                            ) : tool.ok ? (
+                              "完成"
+                            ) : (
+                              "失败"
+                            )}
                           </span>
                         </li>
                       ))}
                     </ul>
                   )}
-                  {turn.proposal && turn.proposal.kind === "import_mapping" && (
+                  {turn.proposal?.kind === "import_mapping" && (
                     <div className="assistant-proposal">
                       <b>字段映射建议</b>
                       <dl>
                         <div>
                           <dt>通道</dt>
                           <dd>
-                            {(turn.proposal.mapping.channel_columns ?? []).join(
-                              "、",
-                            ) || "—"}
+                            {(turn.proposal.mapping.channel_columns ?? []).join("、") || "—"}
                           </dd>
                         </div>
                         <div>
@@ -234,69 +347,51 @@ function AssistantPanel({
                           <dd>{turn.proposal.mapping.sample_rate_hz} Hz</dd>
                         </div>
                         <div>
-                          <dt>窗口</dt>
-                          <dd>{turn.proposal.mapping.window_length}</dd>
-                        </div>
-                        <div>
                           <dt>预计片段</dt>
                           <dd>{turn.proposal.preview.segments ?? "—"}</dd>
                         </div>
-                        <div>
-                          <dt>类别</dt>
-                          <dd>
-                            {(turn.proposal.preview.classes ?? [])
-                              .map((item) => item.name)
-                              .join("、") || "—"}
-                          </dd>
-                        </div>
                       </dl>
-                      {onApplyProposal &&
-                        turn.proposal.kind === applyProposalKind &&
+                      {canApply("import_mapping") &&
                         turn.proposal.upload_id === scope.upload && (
                           <mdui-button
                             variant="tonal"
                             className="compact"
-                            onClick={() => onApplyProposal(turn.proposal!)}
+                            onClick={() => onApplyProposal?.(turn.proposal!)}
                           >
                             应用到导入表单
                           </mdui-button>
                         )}
                     </div>
                   )}
-                  {turn.proposal && turn.proposal.kind === "custom_code" && (
-                    <div className="assistant-proposal">
-                      <b>自定义代码建议</b>
-                      <pre className="result">{turn.proposal.source}</pre>
-                      {turn.proposal.output_names.length > 0 && (
-                        <small>输出名：{turn.proposal.output_names.join("、")}</small>
-                      )}
-                      {turn.proposal.notes.map((note) => <p key={note} className="muted">{note}</p>)}
-                    </div>
+                  {turn.proposal?.kind === "custom_code" && (
+                    <CustomCodeCard
+                      proposal={turn.proposal}
+                      onApply={onApplyProposal}
+                      canApply={canApply("custom_code")}
+                    />
                   )}
-                  {turn.proposal && turn.proposal.kind === "plan_patch" && (
-                    <div className="assistant-proposal">
-                      <b>配置修改建议</b>
-                      <pre className="result">{JSON.stringify(turn.proposal.patch ?? [], null, 2)}</pre>
-                      {turn.proposal.notes.map((note) => <p key={note} className="muted">{note}</p>)}
-                    </div>
+                  {turn.proposal?.kind === "plan_patch" && (
+                    <PlanPatchCard
+                      proposal={turn.proposal}
+                      onApply={onApplyProposal}
+                      canApply={canApply("plan_patch")}
+                    />
                   )}
-                  {turn.proposal && turn.proposal.kind === "training_plan" && (
+                  {turn.proposal?.kind === "training_plan" && (
                     <TrainingPlanCard
                       proposal={turn.proposal}
                       onApply={onApplyProposal}
-                      canApply={
-                        Boolean(onApplyProposal) &&
-                        turn.proposal.kind === applyProposalKind
-                      }
+                      canApply={canApply("training_plan")}
                     />
                   )}
-                  {turn.text && <p>{turn.text}</p>}
-                  {turn.error && (
-                    <p className="assistant-error">{turn.error}</p>
+                  {turn.text && (
+                    <Suspense fallback={<p className="assistant-plain">{turn.text}</p>}>
+                      <Markdown streaming={turn.pending}>{turn.text}</Markdown>
+                    </Suspense>
                   )}
-                  {!turn.text && !turn.error && turn.tools.length === 0 && (
-                    <p className="muted">思考中…</p>
-                  )}
+                  <TurnStatus turn={turn} />
+                  {turn.error && <p className="assistant-error">{turn.error}</p>}
+
                 </div>
               ),
             )}
@@ -311,16 +406,12 @@ function AssistantPanel({
             <input
               value={input}
               onChange={(event) => setInput(event.target.value)}
-              placeholder="描述你想了解的内容"
+              placeholder={viewingOther ? "这段会话属于另一个数据集" : "描述你想了解的内容"}
               aria-label="给助手发消息"
               disabled={busy}
             />
-            <mdui-button
-              type="submit"
-              variant="filled"
-              disabled={busy || !input.trim()}
-            >
-              发送
+            <mdui-button type="submit" variant="filled" disabled={busy || !input.trim()}>
+              {busy ? "生成中…" : "发送"}
             </mdui-button>
           </form>
         </section>

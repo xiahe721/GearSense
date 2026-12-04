@@ -46,11 +46,17 @@ class AssistantConfigRequest(BaseModel):
     base_url: str | None = Field(default=None, max_length=300)
     api_key: str | None = Field(default=None, max_length=400, description="省略表示保留现有密钥；空串表示清除")
     label: str | None = Field(default=None, max_length=120)
+MAX_PLAN_DRAFT_BYTES = 64 * 1024
+
+
 class AssistantMessageRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     dataset_version_id: str | None = None
     job_id: str | None = None
     upload_id: str | None = None
+    step: str | None = Field(default=None, max_length=32)
+    plan_draft: dict[str, Any] | None = None
+    draft_rev: str | None = Field(default=None, max_length=80)
 class ModelRegisterRequest(BaseModel): name: str; version: str = "1"; job_id: str; metadata: dict[str, Any] = Field(default_factory=dict)
 MAX_PREDICTION_ROWS = 2_000_000
 MAX_PREDICTION_CHANNELS = 64

@@ -29,11 +29,28 @@ FORBIDDEN_NODES = {
 ALLOWED_NAMES = {"x", "fs", "meta", "np", "float", "int", "len", "min", "max", "sum", "abs", "range"}
 ALLOWED_NP = {
     "mean", "std", "rms", "abs", "sqrt", "max", "min", "sum", "ptp", "median",
-    "percentile", "fft", "rfft", "rfftfreq", "hanning", "convolve", "ones",
-    "zeros", "empty_like", "asarray", "log1p", "where", "stack", "column_stack",
-    "pad", "diff", "signbit", "histogram", "isnan", "isfinite", "nan_to_num",
-    "argmax", "argmin", "array", "ndarray",
+    "percentile", "fft", "rfft", "rfftfreq", "hanning", "hamming", "blackman",
+    "convolve", "ones", "zeros", "empty_like", "asarray", "log1p", "where",
+    "stack", "column_stack", "pad", "diff", "signbit", "histogram", "isnan",
+    "isfinite", "nan_to_num", "argmax", "argmin", "array", "ndarray",
+    # dtype constructors and constants: common in numeric code, harmless in the sandbox
+    "float32", "float64", "int32", "int64", "ascontiguousarray", "pi", "inf",
+    # array shape/inspection and elementary maths used by real feature code
+    "shape", "size", "ndim", "arange", "linspace", "outer", "clip", "round",
+    "floor", "ceil", "exp", "log", "power", "square", "real", "imag", "conj",
+    "angle", "unwrap", "gradient", "trapz", "sort", "argsort", "take", "atleast_1d",
+    "atleast_2d", "concatenate", "vstack", "hstack", "tile", "repeat", "rot90",
 }
+#: array methods treated as pure numeric operations wherever they appear
+ALLOWED_METHODS = {
+    "mean", "std", "sum", "min", "max", "argmax", "argmin", "reshape", "astype",
+    "flatten", "ravel", "squeeze", "transpose", "copy", "clip", "round", "tolist",
+    "ptp", "var", "cumsum", "dot",
+}
+#: read-only attributes that describe an array
+ALLOWED_ATTRS = {"shape", "ndim", "size", "T", "dtype"}
+#: numpy submodules whose functions are addressed as np.<module>.<fn>
+ALLOWED_NP_MODULES = {"fft", "linalg"}
 ALLOWED_META_FIELDS = {"file", "group", "sample_rate_hz", "channels"}
 
 
@@ -53,9 +70,35 @@ def _call_name(node: ast.Call) -> str:
     func = node.func
     if isinstance(func, ast.Name):
         return func.id
-    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id == "np":
-        return f"np.{func.attr}"
+    if isinstance(func, ast.Attribute):
+        # np.<fn>(...) and <array>.<method>(...)
+        if func.attr in ALLOWED_METHODS:
+            return f"method:{func.attr}"
+        if isinstance(func.value, ast.Name) and func.value.id == "np":
+            return f"np.{func.attr}"
+        if (
+            isinstance(func.value, ast.Attribute)
+            and func.value.attr in ALLOWED_NP_MODULES
+            and isinstance(func.value.value, ast.Name)
+            and func.value.value.id == "np"
+        ):
+            return f"np.{func.value.attr}.{func.attr}"
     return "<complex>"
+
+
+def allowed_help() -> str:
+    """A short, deterministic description of the custom-code API for retries."""
+    return (
+        "允许：np.{"
+        + "、".join(sorted(ALLOWED_NP))
+        + "}；数组方法："
+        + "、".join(sorted(ALLOWED_METHODS))
+        + "；属性："
+        + "、".join(sorted(ALLOWED_ATTRS))
+        + "；numpy 子模块："
+        + "、".join(sorted(ALLOWED_NP_MODULES))
+        + "（如 np.fft.rfft）；内置：float/int/len/min/max/sum/abs/range；只有 x、fs、meta、np，禁止 import/while/嵌套函数/双下划线属性"
+    )
 
 
 def _check(node: ast.AST, expected: str) -> None:
@@ -67,11 +110,16 @@ def _check(node: ast.AST, expected: str) -> None:
         if isinstance(child, ast.Attribute):
             if child.attr.startswith("__"):
                 raise CodeError("不允许访问双下划线属性", child.lineno, child.col_offset + 1)
-            if isinstance(child.value, ast.Name) and child.value.id == "np" and child.attr not in ALLOWED_NP:
+            if isinstance(child.value, ast.Name) and child.value.id == "np" and child.attr not in ALLOWED_NP and child.attr not in ALLOWED_NP_MODULES:
                 raise CodeError(f"numpy 函数未在白名单中: {child.attr}", child.lineno, child.col_offset + 1)
             if isinstance(child.value, ast.Name) and child.value.id == "meta" and child.attr not in ALLOWED_META_FIELDS:
                 raise CodeError(f"meta 字段不可用: {child.attr}", child.lineno, child.col_offset + 1)
-            if isinstance(child.value, ast.Name) and child.value.id not in {"np", "meta", "x"}:
+            if (
+                isinstance(child.value, ast.Name)
+                and child.value.id not in {"np", "meta", "x"}
+                and child.attr not in ALLOWED_METHODS
+                and child.attr not in ALLOWED_ATTRS
+            ):
                 raise CodeError(f"不允许访问属性: {child.attr}", child.lineno, child.col_offset + 1)
         if isinstance(child, ast.Name) and child.id not in ALLOWED_NAMES and not child.id.startswith("__"):
             # Loop variables and local assignments are checked via the function signature.
@@ -80,8 +128,12 @@ def _check(node: ast.AST, expected: str) -> None:
         if isinstance(child, ast.Call):
             name = _call_name(child)
             if name.startswith("np."):
-                if name.split(".", 1)[1] not in ALLOWED_NP:
+                parts = name.split(".")
+                leaf = parts[-1]
+                if leaf not in ALLOWED_NP:
                     raise CodeError(f"numpy 函数未在白名单中: {name}", child.lineno, child.col_offset + 1)
+            elif name.startswith("method:"):
+                pass  # pure array method, already whitelisted by name
             elif name not in {"float", "int", "len", "min", "max", "sum", "abs", "range", "transform", "extract"}:
                 raise CodeError(f"不允许调用: {name}", child.lineno, child.col_offset + 1)
         if isinstance(child, ast.For):
@@ -147,7 +199,10 @@ def source_hash(source: str) -> str:
 
 
 __all__ = [
+    "ALLOWED_METHODS",
+    "ALLOWED_NP",
     "CodeError",
+    "allowed_help",
     "source_hash",
     "validate_feature_source",
     "validate_transform_source",
